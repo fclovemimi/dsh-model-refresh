@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Update models",
+    "description": "Lists the providers bound to an API key and syncs their model lists from their own endpoints, optionally deleting models an endpoint no longer advertises.",
+    "detail": "docs/DETAIL.md"
+  }
+}

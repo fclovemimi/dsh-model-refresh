@@ -1,0 +1,85 @@
+# dsh-model-refresh
+
+DeepSeek Harness（DSH）插件：在左侧边栏加一个「更新模型」入口。勾选供应商、点「更新」，
+从各供应商自己的模型列表接口拉取最新可用模型，写进当前 profile 的配置。
+
+## 功能
+
+- 只列出 pi-ai（`@deepseek-ai/dsh-llm-pi-ai`）配置里**同时绑定了 API Key 和接口地址**的供应商；
+  由其他插件自己实现适配器的反代供应商、以及 DeepSeek 官方供应商不显示。
+- 每个供应商按 OpenAI 兼容 → Anthropic → Gemini 三种协议依次尝试 `GET …/models`，
+  取第一个能返回模型列表的结果。
+- 默认**只增不删**：已配置的模型不会被删除或改顺序；接口不再返回的模型只在结果里提示。
+- 打开「以接口为准」后，接口不再返回的已配置模型会被删除，结果里同时列出仍然引用了
+  被删除模型的其他配置（例如默认模型、提示词改写模型），方便回头检查。
+- 新模型的 `contextWindow` / `maxTokens` / `input` 若接口没有给出，沿用该供应商现有模型里
+  最常见的值，结果里标「上限为估算值」。
+- 跳过明显的非对话模型（向量、重排、语音、图片、视频、审核等）并列出 id。
+- 写入前先把 `cordis.patch.yml` 备份成 `cordis.patch.yml.bak-model-refresh-<时间戳>`，
+  再通过 DSH 的配置编辑器一次性写入所选供应商，配置热更新后立即生效。
+  接口探测失败的供应商不会被改动。
+
+## 安装
+
+在 DSH 的 **插件（Plugins）** 页 → **添加插件**，输入：
+
+```
+github:fclovemimi/dsh-model-refresh
+```
+
+也可以用完整 git 地址 `git+https://github.com/fclovemimi/dsh-model-refresh.git`。
+从 GitHub 安装要求运行 DSH 的机器上有 git（pnpm 用它拉取仓库）。
+
+或者克隆/下载本仓库后，在「添加插件」里填仓库目录的绝对路径。
+本地目录安装是链接方式，装好后不要移动或删除该目录。
+
+安装后刷新页面，左侧边栏面板列表里会出现「更新模型」。
+
+## 使用
+
+1. 打开左侧边栏的「更新模型」。
+2. 勾选要更新的供应商。
+3. 点「更新」，等待逐个供应商探测与写入；结果里会列出新增模型、估算上限、
+   跳过的非对话模型，以及接口不再返回的模型。
+4. 想清理已下线的模型时，打开「以接口为准」再更新一次，并检查结果里的「仍被引用」清单。
+
+## 兼容性
+
+- 在 DSH 0.2.2-rc.5 上验证通过；插件未声明 `engines.dsh`，安装时不做版本门槛。
+- 页面与 Host 之间有版本握手：若 Host 仍在运行旧版插件（例如刚更新完还没重启），
+  「以接口为准」选项会保持禁用，重启 DSH 后恢复。
+
+## 测试
+
+```bash
+node tests/unit.mjs        # 协议解析与过滤逻辑
+node tests/host-mock.mjs   # Host 路由与写入流程（mock 环境）
+node tests/live-probe.mjs  # 可选：只读探测本机 profile 配置的真实供应商
+```
+
+`live-probe.mjs` 默认读取 `~/.dsh/.credentials.yaml`（可用环境变量 `DSH_CREDENTIALS_FILE`
+覆盖路径）；探测目标是示例，请改成你自己 profile 里的供应商。API Key 不会被打印。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
+
+---
+
+# English
+
+A DeepSeek Harness (DSH) plugin that adds an "Update models" panel to the sidebar.
+It lists the pi-ai providers bound to both an API key and an endpoint (providers
+implemented by another plugin's adapter, and the official DeepSeek provider, are
+never listed), queries each selected provider's own `GET …/models` endpoint
+(OpenAI-compatible → Anthropic → Gemini, first successful response wins), and adds
+the models that are not configured yet.
+
+The write is add-only by default. With "treat the endpoint as the source of truth"
+enabled, configured models the endpoint no longer advertises are deleted, and the
+result lists any other configuration that still names a deleted model. The patch
+file is backed up before every write; a provider whose probe fails is left untouched.
+
+Install from DSH's Plugins page → Add plugin with `github:fclovemimi/dsh-model-refresh`
+(git must be available on the machine running DSH), or install a local checkout by
+its absolute directory path. Verified on DSH 0.2.2-rc.5. MIT licensed.

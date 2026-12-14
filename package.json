@@ -1,0 +1,49 @@
+{
+  "name": "dsh-model-refresh",
+  "version": "1.0.0",
+  "description": "Refresh the model list of API-bound providers from each provider's own /models endpoint.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fclovemimi/dsh-model-refresh.git"
+  },
+  "homepage": "https://github.com/fclovemimi/dsh-model-refresh#readme",
+  "bugs": {
+    "url": "https://github.com/fclovemimi/dsh-model-refresh/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "models",
+    "provider"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "docs/DETAIL.md",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

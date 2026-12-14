@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "更新模型",
+    "description": "列出绑定了 API Key 的模型供应商，从它们自己的接口补齐模型列表；可选「以接口为准」删除接口已不再返回的模型。",
+    "detail": "docs/DETAIL.md"
+  }
+}
