@@ -35,6 +35,30 @@ github:fclovemimi/dsh-model-refresh
 
 安装后刷新页面，左侧边栏面板列表里会出现「更新模型」。
 
+## 从 GitHub Release 安装 / 更新
+
+每个版本都会在 [Releases](https://github.com/fclovemimi/dsh-model-refresh/releases) 发布，
+并附带一个与包内容完全一致的 tarball 产物（如 `dsh-model-refresh-<版本>.tgz`，解包后在 `package/` 目录里）。
+
+**跟最新版安装（推荐）**：按上面的方式用 `github:fclovemimi/dsh-model-refresh` 添加即可。
+
+**更新已装的 GitHub 安装**：在 DSH 的 **插件** 页对该插件重新执行添加 / 重装，DSH 会重新拉取仓库；
+完成后刷新页面。若提示页面与 Host 版本不一致（见「兼容性」），重启 DSH 即可。
+
+**固定到某个 Release（例如 `v1.1.0`）**——适合想要可复现版本的场景：
+
+```bash
+git clone https://github.com/fclovemimi/dsh-model-refresh.git
+cd dsh-model-refresh
+git checkout v1.1.0
+```
+
+然后在「添加插件」里填这个目录的绝对路径。这是链接式安装：目录之后不要移动或删除；
+想换版本，在同一个目录里 `git fetch --tags && git checkout <新版本标签>`，再刷新页面。
+
+也可以直接下载 Release 页面上的 tarball 产物，解包后用其中的 `package/` 目录填绝对路径安装，
+效果与 checkout 标签相同（产物就是按标签打出来的包）。
+
 ## 使用
 
 1. 打开左侧边栏的「更新模型」。
@@ -83,3 +107,14 @@ file is backed up before every write; a provider whose probe fails is left untou
 Install from DSH's Plugins page → Add plugin with `github:fclovemimi/dsh-model-refresh`
 (git must be available on the machine running DSH), or install a local checkout by
 its absolute directory path. Verified on DSH 0.2.2-rc.5. MIT licensed.
+
+## Install / update from a GitHub Release
+
+Every version ships as a GitHub Release with a tarball asset of the same bundle
+content. To track the latest, add the plugin with `github:fclovemimi/dsh-model-refresh`
+and re-add it later to pull the newest commit; refresh the page (restart DSH if the
+panel reports a host/client version mismatch). To pin a release, clone the repo,
+`git checkout v1.1.0`, and add that directory by absolute path — a link install, so
+keep the directory in place; switch versions by checking out another tag and
+refreshing. Extracting the release tarball and adding its inner `package/` directory
+is equivalent to checking out the tag.
