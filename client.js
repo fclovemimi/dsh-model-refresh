@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
         backup: (path) => `configuration backed up to ${path}`,
         failed: 'failed',
         balanceTitle: 'Plan balance',
-        balanceRefresh: 'Refresh balance',
+        balanceRefresh: 'Refresh',
         balanceLow: 'low',
         lowBadge: 'Low balance',
         lowTooltip: (lines) => `Plan balance low:\n${lines.join('\n')}`,
@@ -84,6 +84,21 @@ window.__ModuleLoader__.load({
         bailianSuccess: 'Signed in to Bailian.',
         bailianFailed: 'Login did not complete.',
         bailianIdle: 'Not signed in yet.',
+        // Redesigned layout strings.
+        providersTitle: 'Providers',
+        connectionTitle: 'Subscriptions & login',
+        connectionHint: 'Some platforms need a one-time credential before usage can be read. Values go to the DSH credential store, never to environment variables.',
+        ready: (n) => `${n} ready`,
+        totals: (n) => `${n} providers`,
+        selectedCount: (sel, total) => (sel === 0 ? 'No provider selected' : `${sel} of ${total} selected`),
+        noProviders: 'No API-bound provider was found in the current profile.',
+        updated: (time) => `Updated ${time}`,
+        justNow: 'just now',
+        minutesAgo: (n) => `${n} min ago`,
+        hoursAgo: (n) => `${n} h ago`,
+        addedToggle: (n) => `Show ${n} added model${n === 1 ? '' : 's'}`,
+        addedToggleHide: (n) => `Hide ${n} added model${n === 1 ? '' : 's'}`,
+        resultsSummary: (a, r, f) => `${a} added · ${r} removed · ${f} failed`,
       },
       zh: {
         entry: '更新模型',
@@ -115,7 +130,7 @@ window.__ModuleLoader__.load({
         backup: (path) => `配置已备份到 ${path}`,
         failed: '失败',
         balanceTitle: '订阅余额',
-        balanceRefresh: '刷新余额',
+        balanceRefresh: '刷新',
         balanceLow: '不足',
         lowBadge: '余额不足',
         lowTooltip: (lines) => `订阅余额不足：\n${lines.join('\n')}`,
@@ -150,6 +165,21 @@ window.__ModuleLoader__.load({
         bailianSuccess: '已登录百炼。',
         bailianFailed: '登录未完成。',
         bailianIdle: '尚未登录。',
+        // 重新设计后的界面文案。
+        providersTitle: '模型供应商',
+        connectionTitle: '订阅连接 / 登录',
+        connectionHint: '部分平台的余额需要先做一次性的凭据配置。填写后会保存到 DSH 凭据存储，不会写入系统环境变量。',
+        ready: (n) => `${n} 个可用`,
+        totals: (n) => `${n} 个供应商`,
+        selectedCount: (sel, total) => (sel === 0 ? '尚未选择供应商' : `已选 ${sel} / ${total}`),
+        noProviders: '当前 profile 里没有绑定 API Key 的供应商。',
+        updated: (time) => `更新于 ${time}`,
+        justNow: '刚刚',
+        minutesAgo: (n) => `${n} 分钟前`,
+        hoursAgo: (n) => `${n} 小时前`,
+        addedToggle: (n) => `展开 ${n} 个新增模型`,
+        addedToggleHide: (n) => `收起 ${n} 个新增模型`,
+        resultsSummary: (a, r, f) => `新增 ${a} · 删除 ${r} · 失败 ${f}`,
       },
     };
 
@@ -180,53 +210,99 @@ window.__ModuleLoader__.load({
       return data;
     }
 
-    const pageStyle = {
-      height: '100%',
-      minHeight: 0,
-      overflow: 'auto',
-      boxSizing: 'border-box',
-      padding: '24px 20px 32px',
-      color: 'var(--dsw-alias-label-primary)',
-      fontSize: '13px',
-      lineHeight: 1.5,
-    };
-    const cardStyle = {
-      display: 'grid',
-      gap: '12px',
-      padding: '14px 16px',
-      border: '1px solid var(--dsw-alias-border-l1)',
-      borderRadius: '12px',
-      background: 'var(--dsw-alias-bg-layer-1)',
-    };
-    const secondaryStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' };
-    const warnStyle = { color: 'var(--dsw-alias-state-warn-primary)' };
-    const linkButtonStyle = {
-      border: 'none',
-      background: 'transparent',
-      padding: 0,
-      color: 'var(--dsw-alias-brand-primary)',
-      font: 'inherit',
-      fontSize: '12px',
-      cursor: 'pointer',
-    };
-    const primaryButtonStyle = (disabled) => ({
-      border: 'none',
-      borderRadius: '8px',
-      padding: '6px 18px',
-      background: 'var(--dsw-alias-brand-primary)',
-      color: '#fff',
-      font: 'inherit',
-      fontSize: '13px',
-      cursor: disabled ? 'not-allowed' : 'pointer',
-      opacity: disabled ? 0.5 : 1,
-    });
-
     function hostOf(baseURL) {
       try {
         return new URL(baseURL).host;
       } catch {
         return baseURL;
       }
+    }
+
+    // ---- Shared visual language (all colours come from DSH theme tokens) ----
+    // Inline styles cannot express :hover / :focus / transitions / keyframes, so a
+    // single scoped <style> block drives the polish. Every rule is namespaced under
+    // `.mrz` so nothing leaks into the rest of the shell.
+    const CSS = `
+.mrz { --mrz-accent: var(--dsw-alias-brand-primary); }
+.mrz-card { border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.mrz-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.mrz-card-ttl { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; }
+.mrz-card-bd { padding: 12px 14px; display: grid; gap: 10px; }
+.mrz-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 13px 16px; border-top: 1px solid var(--dsw-alias-border-l1); background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent); }
+.mrz-badge { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; flex: none; font-weight: 700; font-size: 15px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 15%, transparent); }
+.mrz-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.6; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); white-space: nowrap; }
+.mrz-chip--key { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, var(--dsw-alias-border-l1)); }
+.mrz-chip--key.no { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l1)); }
+.mrz-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.mrz-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.mrz-prov { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 12px; align-items: center; padding: 11px 13px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.mrz-prov:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-2)); }
+.mrz-prov[data-sel="1"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-layer-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); }
+.mrz-prov input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; accent-color: var(--dsw-alias-brand-primary); }
+.mrz-btn { border: 1px solid transparent; background: transparent; padding: 5px 11px; border-radius: 8px; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.mrz-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.mrz-btn:disabled { opacity: .45; cursor: default; }
+.mrz-btn-primary { border: none; background: var(--dsw-alias-brand-primary); color: #fff; padding: 9px 22px; border-radius: 10px; font: inherit; font-weight: 650; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.18); transition: filter .15s ease, transform .05s ease, box-shadow .15s ease; }
+.mrz-btn-primary:hover:not(:disabled) { filter: brightness(1.07); }
+.mrz-btn-primary:active:not(:disabled) { transform: translateY(1px); }
+.mrz-btn-primary:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.mrz-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; outline: none; transition: border-color .15s ease, box-shadow .15s ease; }
+.mrz-input:focus { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent); }
+.mrz-sub { padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); display: grid; gap: 9px; }
+.mrz-bar { height: 6px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-secondary) 20%, transparent); }
+.mrz-bar > i { display: block; height: 100%; border-radius: 999px; transition: width .35s ease; }
+.mrz-brow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 9px 11px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
+.mrz-sw { position: relative; display: inline-flex; flex: none; }
+.mrz-sw input { position: absolute; inset: 0; width: 34px; height: 20px; margin: 0; opacity: 0; cursor: pointer; }
+.mrz-sw .tr { position: relative; width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-label-secondary) 32%, transparent); transition: background .15s ease; pointer-events: none; }
+.mrz-sw .tr::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s ease; }
+.mrz-sw input:checked + .tr { background: var(--dsw-alias-brand-primary); }
+.mrz-sw input:checked + .tr::after { transform: translateX(14px); }
+.mrz-sw input:disabled { cursor: not-allowed; }
+.mrz-sw input:disabled + .tr { opacity: .45; }
+.mrz-res { border: 1px solid var(--dsw-alias-border-l1); border-left: 3px solid var(--dsw-alias-state-success-primary); border-radius: 10px; padding: 10px 12px; background: var(--dsw-alias-bg-layer-2); display: grid; gap: 7px; }
+.mrz-res[data-ok="0"] { border-left-color: var(--dsw-alias-state-error-primary); }
+.mrz-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: mrzspin .7s linear infinite; display: inline-block; }
+.mrz-fade { animation: mrzfade .26s ease; }
+.mrz-skel { height: 46px; border-radius: 12px; background: var(--dsw-alias-bg-layer-2); animation: mrzpulse 1.3s ease-in-out infinite; }
+.mrz-act { border: none; background: transparent; padding: 0; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; }
+.mrz-act:hover { text-decoration: underline; }
+@keyframes mrzspin { to { transform: rotate(360deg); } }
+@keyframes mrzfade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes mrzpulse { 0%, 100% { opacity: .45; } 50% { opacity: .85; } }
+`;
+
+    const secondaryStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' };
+    const warnStyle = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: '12px' };
+    const errorStyle = { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' };
+    const pageStyle = {
+      height: '100%',
+      minHeight: 0,
+      overflow: 'auto',
+      boxSizing: 'border-box',
+      padding: '28px 22px 40px',
+      color: 'var(--dsw-alias-label-primary)',
+      fontSize: '13px',
+      lineHeight: 1.5,
+    };
+
+    function refreshGlyph(size) {
+      const edge = Number.isFinite(size) && size > 0 ? size : 16;
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: edge,
+        height: edge,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+      h('path', { d: 'M2.5 8a5.5 5.5 0 0 1 9.4-3.9' }),
+      h('path', { d: 'M12.2 1.9v2.6H9.6' }),
+      h('path', { d: 'M13.5 8a5.5 5.5 0 0 1-9.4 3.9' }),
+      h('path', { d: 'M3.8 14.1v-2.6h2.6' }));
     }
 
     // ---- Subscription balance: a module-level store polled every 2 minutes ----
@@ -261,9 +337,10 @@ window.__ModuleLoader__.load({
     }
     const balanceByProvider = (id) => balanceState.balances.find((balance) => balance.provider === id);
     const scopeLabel = (scope, t) => (scope === 'weekly' ? t.scopeWeekly : scope === 'monthly' ? t.scopeMonthly : scope === 'quota' ? t.scopeQuota : t.scopeInterval);
+    const liveWindows = (balance) => (balance.windows ?? []).filter((window) => window.status !== 3 && typeof window.remainingPercent === 'number');
     const balanceSummary = (balance, t) => {
       if (balance.kind !== 'ok') return balance.message || t.balanceUnavailable;
-      const live = (balance.windows ?? []).filter((window) => window.status !== 3 && typeof window.remainingPercent === 'number');
+      const live = liveWindows(balance);
       if (live.length === 0) return balance.message || t.balanceUnavailable;
       return live.map((window) => `${scopeLabel(window.scope, t)} ${t.remaining(Math.round(window.remainingPercent))}`).join(' · ');
     };
@@ -272,28 +349,24 @@ window.__ModuleLoader__.load({
       const lows = lowBalances();
       return lows.length === 0 ? '' : t.lowTooltip(lows.map((balance) => `${balance.name}：${balanceSummary(balance, t)}`));
     };
+    const fmtAgo = (ts, t) => {
+      if (!ts) return t.justNow;
+      const mins = Math.floor((Date.now() - ts) / 60_000);
+      if (mins < 1) return t.justNow;
+      if (mins < 60) return t.minutesAgo(mins);
+      return t.hoursAgo(Math.floor(mins / 60));
+    };
+    // A window is "low" when little is left; colour the bar and the figure together.
+    const pctColor = (pct, low) => (low || pct <= 15
+      ? 'var(--dsw-alias-state-error-primary)'
+      : pct <= 40 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)');
 
     /** The sidebar row glyph; the shell owns the button, label, tooltip and active state. */
     function PanelIcon(props) {
       const balance = useBalance();
       const size = props?.size;
       const edge = Number.isFinite(size) && size > 0 ? size : 16;
-      const glyph = h('svg', {
-        'data-dsh-panel-entry': PANEL_ID,
-        viewBox: '0 0 16 16',
-        width: edge,
-        height: edge,
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.5,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        'aria-hidden': true,
-      },
-      h('path', { d: 'M2.5 8a5.5 5.5 0 0 1 9.4-3.9' }),
-      h('path', { d: 'M12.2 1.9v2.6H9.6' }),
-      h('path', { d: 'M13.5 8a5.5 5.5 0 0 1-9.4 3.9' }),
-      h('path', { d: 'M3.8 14.1v-2.6h2.6' }));
+      const glyph = h('span', { style: { display: 'inline-flex', color: 'currentColor' } }, refreshGlyph(edge));
       if (!balance.low) return glyph;
       // A persistent red corner block, visible collapsed and expanded alike; its
       // native title is the hover hint naming the low providers and their balance.
@@ -325,92 +398,78 @@ window.__ModuleLoader__.load({
       }, t.lowBadge);
     }
 
-    /** One provider's balance line under its name in the checkbox list. */
-    function BalanceLine({ provider, t }) {
-      const balance = useBalance();
-      const entry = balanceByProvider(provider.id);
-      if (!balance.available || entry === undefined || entry.plan === '') return null;
-      const low = entry.low === true;
-      const planLabel = entry.plan === 'coding' ? t.planCoding : t.planToken;
-      return h('div', {
-        style: { ...secondaryStyle, color: low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' },
-        title: entry.kind === 'ok' ? undefined : entry.message,
-      },
-      `${planLabel} · ${balanceSummary(entry, t)}`,
-      low ? h('span', { style: { fontWeight: 600 } }, `  ${t.balanceLow}`) : null);
+    function Chip(props) {
+      return h('span', { className: props.className ?? 'mrz-chip', style: props.style, title: props.title }, props.children);
     }
 
     function ProviderRow({ provider, checked, onToggle, t }) {
-      return h('label', {
-        style: {
-          display: 'grid',
-          gridTemplateColumns: 'auto 1fr',
-          gap: '10px',
-          alignItems: 'start',
-          padding: '8px 10px',
-          border: '1px solid var(--dsw-alias-border-l1)',
-          borderRadius: '8px',
-          background: 'var(--dsw-alias-bg-layer-2)',
-          cursor: 'pointer',
-        },
+      const first = (provider.name || provider.id || '?').trim().charAt(0).toUpperCase();
+      return h('div', {
+        className: 'mrz-prov',
+        'data-sel': checked ? '1' : '0',
+        onClick: () => onToggle(provider.id),
       },
       h('input', {
         type: 'checkbox',
         checked,
+        onClick: (event) => event.stopPropagation(),
         onChange: () => onToggle(provider.id),
-        style: { marginTop: '3px', cursor: 'pointer' },
       }),
-      h('div', { style: { display: 'grid', gap: '2px', minWidth: 0 } },
-        h('div', null,
-          h('span', { style: { fontWeight: 600 } }, provider.name),
-          h('span', { style: secondaryStyle }, `  ${provider.id}`)),
-        h('div', { style: secondaryStyle },
-          `${t.models(provider.modelCount)} · ${hostOf(provider.baseURL)} · `,
-          h('span', {
-            style: { color: provider.hasKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
-          }, provider.hasKey ? t.keyReady : t.keyMissing)),
-        h(BalanceLine, { provider, t })));
+      h('div', { className: 'mrz-badge' }, first),
+      h('div', { style: { display: 'grid', gap: '6px', minWidth: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap', minWidth: 0 } },
+          h('span', { style: { fontWeight: 650, fontSize: '13.5px' } }, provider.name),
+          h('span', { className: 'mrz-mono', style: { ...secondaryStyle, fontSize: '11px', opacity: 0.7 } }, provider.id)),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+          h(Chip, {
+            className: provider.hasKey ? 'mrz-chip mrz-chip--key' : 'mrz-chip mrz-chip--key no',
+          }, h('span', {
+            className: 'mrz-dot',
+            style: { background: provider.hasKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+          }), provider.hasKey ? t.keyReady : t.keyMissing),
+          h(Chip, null, hostOf(provider.baseURL)),
+          h(Chip, null, t.models(provider.modelCount)))));
     }
 
     function ResultRow({ item, t }) {
       const ok = item.status === 'ok';
-      const lines = [];
+      const [open, setOpen] = useState(false);
+      const added = ok && Array.isArray(item.added) ? item.added : [];
+      const skipped = ok && Array.isArray(item.skipped) ? item.skipped : [];
+      const missing = ok && Array.isArray(item.missing) ? item.missing : [];
+      const removed = ok && Array.isArray(item.removed) ? item.removed : [];
+      const references = ok && Array.isArray(item.references) ? item.references : [];
+      const body = [];
       if (ok) {
-        const added = Array.isArray(item.added) ? item.added : [];
-        const skipped = Array.isArray(item.skipped) ? item.skipped : [];
-        const missing = Array.isArray(item.missing) ? item.missing : [];
-        const removed = Array.isArray(item.removed) ? item.removed : [];
-        const references = Array.isArray(item.references) ? item.references : [];
-        lines.push(h('div', { key: 'head' },
-          added.length > 0 ? t.added(added.length) : t.upToDate,
-          h('span', { style: secondaryStyle }, `  ${t.via(item.via, item.total)}`)));
-        for (const model of added) {
-          lines.push(h('div', { key: `added-${model.id}`, style: { paddingLeft: '12px' } },
-            h('span', null, model.id),
-            model.estimated ? h('span', { style: secondaryStyle }, `  (${t.estimated})`) : null));
+        body.push(h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { style: { fontWeight: 600, color: added.length > 0 ? 'var(--dsw-alias-state-success-primary)' : undefined } },
+            added.length > 0 ? t.added(added.length) : t.upToDate),
+          h('span', { style: secondaryStyle }, t.via(item.via, item.total))));
+        if (added.length > 0) {
+          body.push(h('button', {
+            key: 'toggle', type: 'button', className: 'mrz-act',
+            onClick: () => setOpen((value) => !value),
+          }, open ? t.addedToggleHide(added.length) : t.addedToggle(added.length)));
+          if (open) {
+            body.push(h('div', { key: 'list', style: { display: 'grid', gap: '3px', paddingLeft: '4px' } },
+              added.map((model) => h('div', { key: model.id, className: 'mrz-mono', style: { fontSize: '11.5px', display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                h('span', null, model.id),
+                model.estimated ? h('span', { style: secondaryStyle }, `(${t.estimated})`) : null))));
+          }
         }
-        if (skipped.length > 0) lines.push(h('div', { key: 'skipped', style: secondaryStyle }, t.skipped(skipped)));
-        if (removed.length > 0) {
-          lines.push(h('div', { key: 'removed', style: warnStyle }, t.removed(removed)));
-        } else if (missing.length > 0) {
-          lines.push(h('div', { key: 'missing', style: secondaryStyle }, t.missing(missing)));
-        }
-        if (references.length > 0) lines.push(h('div', { key: 'references', style: warnStyle }, t.references(references)));
+        if (skipped.length > 0) body.push(h('div', { key: 'skipped', style: secondaryStyle }, t.skipped(skipped)));
+        if (removed.length > 0) body.push(h('div', { key: 'removed', style: warnStyle }, t.removed(removed)));
+        else if (missing.length > 0) body.push(h('div', { key: 'missing', style: secondaryStyle }, t.missing(missing)));
+        if (references.length > 0) body.push(h('div', { key: 'references', style: warnStyle }, t.references(references)));
       } else {
-        lines.push(h('div', { key: 'error' }, `${t.failed}：${item.message}`));
+        body.push(h('div', { key: 'error', style: errorStyle }, item.message));
       }
-      return h('div', {
-        style: {
-          display: 'grid',
-          gap: '2px',
-          padding: '8px 10px',
-          borderRadius: '8px',
-          background: 'var(--dsw-alias-bg-layer-2)',
-          borderLeft: `3px solid ${ok ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)'}`,
-        },
-      },
-      h('div', { style: { fontWeight: 600 } }, `${item.name}  ${item.provider}`),
-      lines);
+      return h('div', { className: 'mrz-res', 'data-ok': ok ? '1' : '0' },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { style: { fontWeight: 650 } }, item.name),
+          h('span', { className: 'mrz-mono', style: { ...secondaryStyle, fontSize: '11px', opacity: 0.7 } }, item.provider),
+          ok ? null : h('span', { style: { ...errorStyle, fontWeight: 600 } }, t.failed)),
+        body);
     }
 
     /** One-time entry of the Volcano Ark IAM AK/SK, persisted to the DSH credential store. */
@@ -463,42 +522,30 @@ window.__ModuleLoader__.load({
         }
       }, [busy, t]);
 
-      const inputStyle = {
-        width: '100%',
-        boxSizing: 'border-box',
-        padding: '6px 8px',
-        borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        background: 'var(--dsw-alias-bg-layer-1)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontSize: '12px',
-      };
-      const actionStyle = { ...linkButtonStyle, color: 'var(--dsw-alias-label-primary)', fontWeight: 600, cursor: 'pointer' };
-      const disabledStyle = { ...actionStyle, opacity: 0.5, cursor: 'default' };
+      const configured = status !== null && status.configured === true;
       const saveDisabled = busy || ak.trim() === '' || sk.trim() === '';
-      return h('div', {
-        style: { display: 'grid', gap: '8px', padding: '10px', borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-2)' },
-      },
-      h('div', { style: { fontWeight: 600 } }, t.arkCredsTitle),
-      h('div', { style: secondaryStyle }, t.arkCredsHint),
-      status !== null && status.configured === true
-        ? h('div', { style: secondaryStyle }, `${t.arkConfigured}${status.accessKeyMasked ? `（AK ${status.accessKeyMasked}）` : ''}`)
-        : h('div', { style: warnStyle }, t.arkNotConfigured),
-      h('input', {
-        type: 'text', value: ak, placeholder: t.arkAkPlaceholder, autoComplete: 'off', spellCheck: false,
-        onChange: (event) => setAk(event.target.value), style: inputStyle,
-      }),
-      h('input', {
-        type: 'password', value: sk, placeholder: t.arkSkPlaceholder, autoComplete: 'new-password',
-        onChange: (event) => setSk(event.target.value), style: inputStyle,
-      }),
-      h('div', { style: { display: 'flex', gap: '16px', alignItems: 'center' } },
-        h('button', { type: 'button', disabled: saveDisabled, onClick: () => { void save(); }, style: saveDisabled ? disabledStyle : actionStyle }, busy ? t.arkSaving : t.arkSave),
-        status !== null && status.configured === true
-          ? h('button', { type: 'button', disabled: busy, onClick: () => { void clear(); }, style: busy ? disabledStyle : actionStyle }, t.arkClear)
-          : null),
-      note !== '' ? h('div', { style: secondaryStyle }, note) : null,
-      error !== '' ? h('div', { style: warnStyle }, error) : null);
+      return h('div', { className: 'mrz-sub' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { className: 'mrz-dot', style: { background: configured ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' } }),
+          h('span', { style: { fontWeight: 650 } }, t.arkCredsTitle),
+          configured
+            ? h(Chip, null, `${t.arkConfigured}${status.accessKeyMasked ? ` · AK ${status.accessKeyMasked}` : ''}`)
+            : null),
+        h('div', { style: secondaryStyle }, configured ? t.arkCredsHint : t.arkNotConfigured),
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' } },
+          h('input', {
+            type: 'text', className: 'mrz-input', value: ak, placeholder: t.arkAkPlaceholder,
+            autoComplete: 'off', spellCheck: false, onChange: (event) => setAk(event.target.value),
+          }),
+          h('input', {
+            type: 'password', className: 'mrz-input', value: sk, placeholder: t.arkSkPlaceholder,
+            autoComplete: 'new-password', onChange: (event) => setSk(event.target.value),
+          })),
+        h('div', { style: { display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', { type: 'button', className: 'mrz-btn', disabled: saveDisabled, onClick: () => { void save(); } }, busy ? t.arkSaving : t.arkSave),
+          configured ? h('button', { type: 'button', className: 'mrz-btn', disabled: busy, onClick: () => { void clear(); } }, t.arkClear) : null),
+        note !== '' ? h('div', { style: secondaryStyle }, note) : null,
+        error !== '' ? h('div', { style: errorStyle }, error) : null);
     }
 
     /** One-click Bailian OAuth login: launches `bl auth login --oauth` on the Host and tracks it. */
@@ -546,26 +593,51 @@ window.__ModuleLoader__.load({
         finally { setBusy(false); }
       }, [busy]);
 
-      const actionStyle = { ...linkButtonStyle, color: 'var(--dsw-alias-label-primary)', fontWeight: 600, cursor: 'pointer' };
-      const disabledStyle = { ...actionStyle, opacity: 0.5, cursor: 'default' };
+      const dotColor = phase === 'success' ? 'var(--dsw-alias-state-success-primary)' : phase === 'failed' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-warn-primary)';
       const statusLine = phase === 'success' ? t.bailianSuccess
         : phase === 'failed' ? (state?.message || t.bailianFailed)
         : phase === 'waiting' ? t.bailianWaiting
         : t.bailianIdle;
       const statusStyle = phase === 'success' ? { ...secondaryStyle, color: 'var(--dsw-alias-state-success-primary)' }
-        : phase === 'failed' ? warnStyle : secondaryStyle;
-      return h('div', {
-        style: { display: 'grid', gap: '8px', padding: '10px', borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-2)' },
-      },
-      h('div', { style: { fontWeight: 600 } }, t.bailianTitle),
-      h('div', { style: secondaryStyle }, t.bailianHint),
-      h('div', { style: statusStyle }, statusLine),
-      waiting && state?.url ? h('a', { href: state.url, target: '_blank', rel: 'noreferrer', style: { ...linkButtonStyle, wordBreak: 'break-all' } }, t.bailianOpenLink) : null,
-      h('div', { style: { display: 'flex', gap: '16px', alignItems: 'center' } },
-        waiting
-          ? h('button', { type: 'button', disabled: busy, onClick: () => { void cancel(); }, style: busy ? disabledStyle : actionStyle }, t.bailianCancel)
-          : h('button', { type: 'button', disabled: busy, onClick: () => { void login(); }, style: busy ? disabledStyle : actionStyle }, busy ? t.bailianStarting : (phase === 'success' ? t.bailianRelogin : t.bailianLogin))),
-      error !== '' ? h('div', { style: warnStyle }, error) : null);
+        : phase === 'failed' ? errorStyle : secondaryStyle;
+      return h('div', { className: 'mrz-sub' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { className: 'mrz-dot', style: { background: dotColor } }),
+          h('span', { style: { fontWeight: 650 } }, t.bailianTitle)),
+        h('div', { style: secondaryStyle }, t.bailianHint),
+        h('div', { style: statusStyle }, statusLine),
+        h('div', { style: { display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap' } },
+          waiting && state?.url
+            ? h('a', { href: state.url, target: '_blank', rel: 'noreferrer', className: 'mrz-act', style: { wordBreak: 'break-all' } }, t.bailianOpenLink)
+            : null,
+          waiting
+            ? h('button', { type: 'button', className: 'mrz-btn', disabled: busy, onClick: () => { void cancel(); } }, t.bailianCancel)
+            : h('button', { type: 'button', className: 'mrz-btn', disabled: busy, onClick: () => { void login(); } },
+              busy ? t.bailianStarting : (phase === 'success' ? t.bailianRelogin : t.bailianLogin))),
+        error !== '' ? h('div', { style: errorStyle }, error) : null);
+    }
+
+    function BalanceRow({ entry, t }) {
+      const planLabel = entry.plan === 'coding' ? t.planCoding : t.planToken;
+      const live = liveWindows(entry);
+      return h('div', { key: entry.provider, className: 'mrz-brow' },
+        h('div', { style: { display: 'grid', gap: '7px', minWidth: 0 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+            h('span', { className: 'mrz-dot', style: { background: entry.low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-success-primary)' } }),
+            h('span', { style: { fontWeight: 600 } }, entry.name),
+            h(Chip, null, planLabel),
+            entry.low ? h('span', { style: { ...errorStyle, fontWeight: 600 } }, t.balanceLow) : null),
+          live.length > 0
+            ? h('div', { style: { display: 'grid', gap: '5px' } },
+              live.map((window) => {
+                const pct = Math.round(window.remainingPercent);
+                return h('div', { key: window.scope, style: { display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr) 74px', alignItems: 'center', gap: '10px' } },
+                  h('span', { style: secondaryStyle }, scopeLabel(window.scope, t)),
+                  h('div', { className: 'mrz-bar' }, h('i', { style: { width: `${Math.max(2, Math.min(100, pct))}%`, background: pctColor(pct, entry.low) } })),
+                  h('span', { style: { ...secondaryStyle, textAlign: 'right', color: pctColor(pct, entry.low), fontVariantNumeric: 'tabular-nums' } }, t.remaining(pct)));
+              }))
+            : h('div', { style: secondaryStyle }, entry.message || t.balanceUnavailable)),
+        entry.kind !== 'ok' ? null : null);
     }
 
     /** A card summarising every subscription plan's balance, with a manual refresh. */
@@ -574,36 +646,34 @@ window.__ModuleLoader__.load({
       if (!balance.available) return null;
       const entries = balance.balances.filter((entry) => entry.plan !== '');
       if (entries.length === 0) return null;
-      return h('div', { style: cardStyle },
-        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' } },
-          h('div', { style: { fontWeight: 600 } }, t.balanceTitle),
-          h('button', { type: 'button', onClick: () => { void pollBalance(true); }, style: linkButtonStyle }, t.balanceRefresh)),
-        h('div', { style: { display: 'grid', gap: '6px' } },
-          entries.map((entry) => h('div', {
-            key: entry.provider,
-            style: {
-              display: 'grid',
-              gap: '2px',
-              padding: '6px 8px',
-              borderRadius: '8px',
-              background: 'var(--dsw-alias-bg-layer-2)',
-              borderLeft: `3px solid ${entry.low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-border-l1)'}`,
-            },
-          },
-          h('div', null,
-            h('span', { style: { fontWeight: 600 } }, entry.name),
-            h('span', { style: secondaryStyle }, `  ${entry.plan === 'coding' ? t.planCoding : t.planToken}`),
-            entry.low ? h('span', { style: { color: 'var(--dsw-alias-state-error-primary)', fontWeight: 600 } }, `  ${t.balanceLow}`) : null),
-          h('div', {
-            style: { ...secondaryStyle, color: entry.low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' },
-          }, balanceSummary(entry, t))))),
-        balance.low ? h('div', { style: warnStyle }, t.lowHint) : null,
-        entries.some((entry) => entry.plan === 'coding') ? h(ArkCredsForm, { t }) : null,
-        entries.some((entry) => entry.login === 'bailian') ? h(BailianLogin, { t }) : null);
+      return h('div', { className: 'mrz-card mrz-fade' },
+        h('div', { className: 'mrz-card-hd' },
+          h('span', { className: 'mrz-card-ttl' }, refreshGlyph(15), t.balanceTitle),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
+            h('span', { style: { ...secondaryStyle, opacity: 0.75 } }, t.updated(fmtAgo(balance.updatedAt, t))),
+            h('button', { type: 'button', className: 'mrz-btn', onClick: () => { void pollBalance(true); } }, t.balanceRefresh))),
+        h('div', { className: 'mrz-card-bd' },
+          entries.map((entry) => h(BalanceRow, { key: entry.provider, entry, t }))),
+        balance.low ? h('div', { className: 'mrz-card-bd', style: { ...warnStyle, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, t.lowHint) : null);
+    }
+
+    /** Ark AK/SK and Bailian OAuth live in their own card so the balance summary stays clean. */
+    function ConnectionPanel({ t, balances }) {
+      const needArk = balances.some((entry) => entry.plan === 'coding');
+      const needBailian = balances.some((entry) => entry.login === 'bailian');
+      if (!needArk && !needBailian) return null;
+      return h('div', { className: 'mrz-card mrz-fade' },
+        h('div', { className: 'mrz-card-hd' },
+          h('span', { className: 'mrz-card-ttl' }, h('span', { className: 'mrz-dot', style: { background: 'var(--dsw-alias-brand-primary)' } }), t.connectionTitle)),
+        h('div', { className: 'mrz-card-bd', style: { gap: '12px' } },
+          h('div', { style: secondaryStyle }, t.connectionHint),
+          needArk ? h(ArkCredsForm, { t }) : null,
+          needBailian ? h(BailianLogin, { t }) : null));
     }
 
     function ModelRefreshPage() {
       const t = useText();
+      const balance = useBalance();
       const [providers, setProviders] = useState(null);
       const [loadError, setLoadError] = useState('');
       const [selected, setSelected] = useState(() => new Set());
@@ -660,74 +730,88 @@ window.__ModuleLoader__.load({
         }
       }, [busy, selected, prune, pruneAvailable, load]);
 
-      const rows = providers === null
-        ? [h('div', { key: 'loading', style: secondaryStyle }, loadError === '' ? t.loading : `${t.loadFailed}：${loadError}`)]
-        : providers.map((provider) => h(ProviderRow, {
-          key: provider.id,
-          provider,
-          checked: selected.has(provider.id),
-          onToggle: toggle,
-          t,
-        }));
+      const readyCount = providers?.filter((provider) => provider.hasKey).length ?? 0;
+      const total = providers?.length ?? 0;
+      const results = outcome && Array.isArray(outcome.results) ? outcome.results : [];
+      const addedCount = results.reduce((sum, item) => sum + (Array.isArray(item.added) ? item.added.length : 0), 0);
+      const removedCount = results.reduce((sum, item) => sum + (Array.isArray(item.removed) ? item.removed.length : 0), 0);
+      const failedCount = results.filter((item) => item.status !== 'ok').length;
 
-      return h('div', { style: pageStyle },
-        h('div', { style: { maxWidth: '760px', margin: '0 auto', display: 'grid', gap: '16px' } },
-          h('div', { style: { display: 'grid', gap: '4px' } },
-            h('div', { style: { fontWeight: 600, fontSize: '18px' } }, t.title),
-            h('div', { style: secondaryStyle }, t.hint)),
+      const listBody = providers === null
+        ? h('div', { style: { display: 'grid', gap: '10px' } },
+          loadError === ''
+            ? [0, 1, 2].map((index) => h('div', { key: index, className: 'mrz-skel' }))
+            : h('div', { style: errorStyle }, `${t.loadFailed}：${loadError}`))
+        : providers.length === 0
+          ? h('div', { style: { ...secondaryStyle, padding: '8px 2px' } }, t.noProviders)
+          : providers.map((provider) => h(ProviderRow, {
+            key: provider.id,
+            provider,
+            checked: selected.has(provider.id),
+            onToggle: toggle,
+            t,
+          }));
+
+      const connectionEntries = balance.balances.filter((entry) => entry.plan !== '' || entry.login);
+
+      return h('div', { className: 'mrz', style: pageStyle },
+        h('style', null, CSS),
+        h('div', { style: { width: '100%', maxWidth: '900px', margin: '0 auto', display: 'grid', gap: '18px' } },
+          // Header with the page's own identity plus a quick status strip.
+          h('div', { style: { display: 'grid', gap: '12px' } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: '13px' } },
+              h('div', { className: 'mrz-badge', style: { width: '42px', height: '42px', borderRadius: '13px' } }, refreshGlyph(22)),
+              h('div', { style: { display: 'grid', gap: '3px', minWidth: 0 } },
+                h('div', { style: { fontWeight: 700, fontSize: '20px', letterSpacing: '.2px' } }, t.title),
+                h('div', { style: { ...secondaryStyle, maxWidth: '620px' } }, t.hint))),
+            providers !== null && total > 0
+              ? h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+                h(Chip, null, t.totals(total)),
+                h(Chip, { className: 'mrz-chip mrz-chip--key' }, h('span', { className: 'mrz-dot', style: { background: 'var(--dsw-alias-state-success-primary)' } }), t.ready(readyCount)))
+              : null),
           h(BalancePanel, { t }),
-          h('div', { style: cardStyle },
-            h('div', { style: { display: 'grid', gap: '6px' } }, rows),
-            h('label', {
-              style: {
-                display: 'grid',
-                gridTemplateColumns: 'auto 1fr',
-                gap: '10px',
-                alignItems: 'start',
-                cursor: pruneAvailable ? 'pointer' : 'not-allowed',
+          balance.available ? h(ConnectionPanel, { t, balances: connectionEntries }) : null,
+          // Providers: list on top, the write action parked in the card footer.
+          h('div', { className: 'mrz-card' },
+            h('div', { className: 'mrz-card-hd' },
+              h('span', { className: 'mrz-card-ttl' }, h('span', { className: 'mrz-dot', style: { background: 'var(--dsw-alias-brand-primary)' } }), t.providersTitle),
+              h('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button', className: 'mrz-btn', disabled: busy || providers === null,
+                  onClick: () => setSelected(new Set((providers ?? []).filter((provider) => provider.hasKey).map((provider) => provider.id))),
+                }, t.selectAll),
+                h('button', { type: 'button', className: 'mrz-btn', disabled: busy || selected.size === 0, onClick: () => setSelected(new Set()) }, t.clear),
+                h('button', { type: 'button', className: 'mrz-btn', disabled: busy, onClick: () => { void load(); } }, t.reload))),
+            h('div', { className: 'mrz-card-bd' }, listBody),
+            h('div', { className: 'mrz-foot' },
+              h('label', {
+                style: { display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: pruneAvailable ? 'pointer' : 'not-allowed', maxWidth: '520px' },
+                title: pruneAvailable ? undefined : t.hostStale,
               },
-            },
-            h('input', {
-              type: 'checkbox',
-              checked: prune && pruneAvailable,
-              disabled: !pruneAvailable,
-              onChange: (event) => setPrune(event.target.checked),
-              style: { marginTop: '3px', cursor: pruneAvailable ? 'pointer' : 'not-allowed' },
-            }),
-            h('div', { style: { display: 'grid', gap: '2px', minWidth: 0 } },
-              h('div', null, t.prune),
-              h('div', { style: secondaryStyle }, t.pruneHint),
-              // Only after a successful read: while loading, the Host version is simply unknown.
-              providers !== null && !pruneAvailable ? h('div', { style: warnStyle }, t.hostStale) : null)),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' } },
-              h('button', {
-                type: 'button',
-                disabled: busy || selected.size === 0,
-                onClick: () => { void update(); },
-                style: primaryButtonStyle(busy || selected.size === 0),
-              }, busy ? t.updating : t.update),
-              h('button', {
-                type: 'button',
-                disabled: busy || providers === null,
-                onClick: () => setSelected(new Set(providers.filter((provider) => provider.hasKey).map((provider) => provider.id))),
-                style: linkButtonStyle,
-              }, t.selectAll),
-              h('button', {
-                type: 'button',
-                disabled: busy || selected.size === 0,
-                onClick: () => setSelected(new Set()),
-                style: linkButtonStyle,
-              }, t.clear),
-              h('button', {
-                type: 'button',
-                disabled: busy,
-                onClick: () => { void load(); },
-                style: linkButtonStyle,
-              }, t.reload)),
-            updateError === '' ? null : h('div', { style: { color: 'var(--dsw-alias-state-error-primary)' } }, `${t.updateFailed}：${updateError}`),
-            outcome === null ? null : h('div', { style: { display: 'grid', gap: '6px' } },
-              h('div', { style: { fontWeight: 600 } }, t.results),
-              (Array.isArray(outcome.results) ? outcome.results : []).map((item) => h(ResultRow, { key: item.provider, item, t })),
+              h('span', { className: 'mrz-sw' },
+                h('input', {
+                  type: 'checkbox', checked: prune && pruneAvailable, disabled: !pruneAvailable,
+                  onChange: (event) => setPrune(event.target.checked),
+                }),
+                h('span', { className: 'tr' })),
+              h('div', { style: { display: 'grid', gap: '2px', minWidth: 0 } },
+                h('div', { style: { fontWeight: 600 } }, t.prune),
+                h('div', { style: secondaryStyle }, t.pruneHint),
+                providers !== null && !pruneAvailable ? h('div', { style: warnStyle }, t.hostStale) : null)),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' } },
+                h('span', { style: secondaryStyle }, t.selectedCount(selected.size, total)),
+                h('button', {
+                  type: 'button', className: 'mrz-btn-primary', disabled: busy || selected.size === 0,
+                  onClick: () => { void update(); },
+                }, busy ? h('span', { className: 'mrz-spin' }) : refreshGlyph(14), busy ? t.updating : t.update))),
+            updateError === '' ? null : h('div', { className: 'mrz-card-bd', style: { ...errorStyle, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, `${t.updateFailed}：${updateError}`)),
+          // Results appear only after a run, as their own card.
+          outcome === null ? null : h('div', { className: 'mrz-card mrz-fade' },
+            h('div', { className: 'mrz-card-hd' },
+              h('span', { className: 'mrz-card-ttl' }, h('span', { className: 'mrz-dot', style: { background: failedCount > 0 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)' } }), t.results),
+              h('span', { style: secondaryStyle }, t.resultsSummary(addedCount, removedCount, failedCount))),
+            h('div', { className: 'mrz-card-bd' },
+              results.map((item) => h(ResultRow, { key: item.provider, item, t })),
               typeof outcome.backup === 'string' && outcome.backup !== ''
                 ? h('div', { style: secondaryStyle }, t.backup(outcome.backup))
                 : null))));

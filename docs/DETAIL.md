@@ -12,6 +12,17 @@
 - 打开「以接口为准」后，接口不再返回的已配置模型会被删除；结果里会同时列出仍然引用了
   被删除模型的其他配置（例如默认模型、提示词改写模型），方便回头检查。
 
+## 页面结构（v1.2.0 重设计）
+
+页面拆成几张独立的卡片，样式全部取自 DSH 主题 token，深浅色模式自适应：
+
+1. **页头**：标题、说明，以及供应商总数 / 密钥可用数统计。
+2. **订阅余额**：每个订阅计划一行，带剩余量进度条（按余量绿 / 黄 / 红着色）；可手动刷新。
+3. **订阅连接 / 登录**：火山 Ark 的 AK/SK 录入与百炼 OAuth 登录，仅在需要时出现。
+4. **模型供应商**：列表行含复选框、首字母徽标、名称、id、密钥状态、接口域名、模型数量，
+   选中态高亮；底部为「以接口为准」开关、已选计数与「更新」按钮。
+5. **更新结果**：仅在跑完后出现，头部汇总新增 / 删除 / 失败数，新增模型列表可折叠展开。
+
 ## 怎么更新
 
 每个供应商按 OpenAI 兼容 → Anthropic → Gemini 三种协议依次尝试 `GET …/models`，
@@ -25,7 +36,8 @@
 
 ## 订阅余额 / 百炼登录
 
-页面顶部的「订阅余额」卡片按供应商显示各订阅计划的剩余量，可手动刷新（结果缓存约 5 分钟）：
+「订阅余额」卡片按供应商显示各订阅计划的剩余量，可手动刷新（结果缓存约 5 分钟）；
+火山 Ark 的 AK/SK 与百炼 OAuth 登录则放在单独的「订阅连接 / 登录」卡里，仅在需要时出现：
 
 - **MiniMax**（Token Plan）：用 API Key 调 `remains_percent` 接口，显示每次请求 / 每周窗口剩余。
 - **火山方舟 Ark**（Coding Plan）：用页面填写并保存到 DSH 凭据的火山 AK/SK 调 `GetCodingPlanUsage`，
@@ -51,3 +63,11 @@ The balance card reports each provider's subscription plan quota (MiniMax Token 
 Volcengine Ark Coding Plan, Bailian Token Plan). Bailian usage is read through the
 `bl` CLI's console OAuth login, not the API key, so the card offers a "Log in to
 Bailian" action and a monthly-remaining figure once `bl usage token-plan` returns data.
+
+As of v1.2.0 the page is a set of cards — header, balance, subscriptions & login, providers,
+and results — styled entirely from DSH theme tokens so it adapts to light and dark mode.
+Provider rows show key status, endpoint host, and model count with a highlighted selected
+state; the results card summarizes added / removed / failed and can expand the added-model
+list. This changed only the browser-side `client.js`: the Host routes and the
+`/api/model-refresh/*` contract are unchanged and `HOST_VERSION` stays 6, so upgrading needs
+only a page refresh, not a DSH restart.
