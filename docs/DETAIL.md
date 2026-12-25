@@ -23,6 +23,17 @@
 再通过 DSH 的配置编辑器一次性写入所选供应商，供应商配置热更新后立即生效。
 接口探测失败的供应商不会被改动。
 
+## 订阅余额 / 百炼登录
+
+页面顶部的「订阅余额」卡片按供应商显示各订阅计划的剩余量，可手动刷新（结果缓存约 5 分钟）：
+
+- **MiniMax**（Token Plan）：用 API Key 调 `remains_percent` 接口，显示每次请求 / 每周窗口剩余。
+- **火山方舟 Ark**（Coding Plan）：用页面填写并保存到 DSH 凭据的火山 AK/SK 调 `GetCodingPlanUsage`，
+  显示 5 小时 / 每周 / 每月窗口剩余；任一层剩余低于 10% 时整卡标记「余额偏低」。
+- **百炼 / 通义千问**（Token Plan）：余额来自 `bl`（bailian-cli）控制台的 OAuth 登录态，而非 API Key。
+  页面会显示「登录百炼」按钮（走 `bl auth login --oauth`），登录后通过 `bl usage token-plan` 读取
+  本月额度剩余。未装 `bl` 或未登录时给出提示，不影响其余供应商。
+
 ## What it does
 
 The "Update models" panel in the sidebar lists the pi-ai providers bound to an API
@@ -35,3 +46,8 @@ truth" option on, configured models the endpoint no longer advertises are delete
 and the result lists any other configuration that still names a deleted model. The
 patch file is backed up before every write, and a provider whose probe fails is
 left untouched.
+
+The balance card reports each provider's subscription plan quota (MiniMax Token Plan,
+Volcengine Ark Coding Plan, Bailian Token Plan). Bailian usage is read through the
+`bl` CLI's console OAuth login, not the API key, so the card offers a "Log in to
+Bailian" action and a monthly-remaining figure once `bl usage token-plan` returns data.

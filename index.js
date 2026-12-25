@@ -11,12 +11,18 @@
  * before writing, and prune also reports other configuration that still names
  * a deleted model.
  *
- * The browser half (client.js) calls two exact connection routes:
+ * The browser half (client.js) calls three exact connection routes:
  *   GET  /api/model-refresh/providers  -> { ok, version, providers }
  *   POST /api/model-refresh/update     -> { ok, results, updated, backup }
  *     body { providers: string[], prune?: boolean }
+ *   GET  /api/model-refresh/balance    -> { ok, version, balances, low, updatedAt }
+ *     ?force=1 bypasses the short balance cache.
  */
 import { copyFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createHash, createHmac } from 'node:crypto';
 
 const PI_AI_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
 /** The official DeepSeek provider is curated by its own plugin; this page never touches it. */
@@ -25,7 +31,17 @@ const HIDDEN_PROVIDERS = new Set(['deepseek']);
 // (connection validates that the path starts with the API prefix).
 const ROUTE_PROVIDERS = '/api/model-refresh/providers';
 const ROUTE_UPDATE = '/api/model-refresh/update';
+const ROUTE_BALANCE = '/api/model-refresh/balance';
+const ROUTE_ARK_CREDS = '/api/model-refresh/ark-credentials';
+const ROUTE_BAILIAN = '/api/model-refresh/bailian-login';
 const REQUEST_TIMEOUT_MS = 30_000;
+const BALANCE_TIMEOUT_MS = 15_000;
+/** A subscription window at or below this remaining share counts as low. */
+const LOW_REMAINING_PERCENT = 10;
+/** Coalesce balance polls that land close together; manual refresh bypasses. */
+const BALANCE_CACHE_MS = 60_000;
+/** Bound a `bl usage token-plan` child process; it self-updates on first idle run. */
+const BAILIAN_QUERY_TIMEOUT_MS = 45_000;
 const ANTHROPIC_VERSION = '2023-06-01';
 const LIST_LIMIT = 1000;
 const MAX_PAGES = 10;
@@ -34,7 +50,7 @@ const MAX_PAGES = 10;
  * its own expectation, so a page that talks to a Host still running older code
  * can disable the prune option instead of silently writing only-add.
  */
-export const HOST_VERSION = 2;
+export const HOST_VERSION = 6;
 
 /** Whole tokens in a model id that mark a non-conversation model. */
 const NON_CHAT_TOKENS = new Set([
@@ -349,6 +365,440 @@ export async function describeProviders(ctx) {
   return { ok: true, version: HOST_VERSION, providers };
 }
 
+// ---------------------------------------------------------------------------
+// Subscription (code plan) balance
+// ---------------------------------------------------------------------------
+
+/** Which subscription a provider sells, decided by its id / endpoint host. */
+export function balanceKind(provider) {
+  const id = (text(provider.id) ?? '').toLowerCase();
+  let host = '';
+  try { host = new URL(provider.baseURL).hostname.toLowerCase(); } catch { host = ''; }
+  if (id.includes('minimax') || host.includes('minimax')) return 'minimax';
+  if (id.includes('qwen') || host.includes('qianwenaiapi') || host.includes('dashscope') || host.includes('aliyuncs')) return 'qwen';
+  if (host.includes('volces.com') || id.includes('ark') || id.includes('volc')) return 'ark';
+  return 'none';
+}
+
+const numberOf = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+};
+
+/** Parse a percentage that may arrive as a number or a string like "3%". */
+const percent = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value !== 'string') return undefined;
+  const parsed = Number(value.replace('%', '').trim());
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+/** A window is low when exhausted (status 2) or its remaining share is tiny. */
+export function windowLow(window) {
+  if (window.status === 2) return true;
+  return typeof window.remainingPercent === 'number' && window.remainingPercent <= LOW_REMAINING_PERCENT;
+}
+
+/** Any live subscription window at/below the threshold makes the provider low. */
+export function balanceLow(windows) {
+  return (windows ?? []).some((window) => window.status !== 3 && windowLow(window));
+}
+
+/**
+ * MiniMax reports used percent; remaining is 100 - used. status: 1 normal,
+ * 2 exhausted, 3 not applicable. -1 counts mean only percentages are published.
+ */
+export function parseMiniMaxRemains(body) {
+  const rows = isRecord(body) && Array.isArray(body.model_remains) ? body.model_remains : [];
+  const windows = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const scopes = [
+      ['interval', 'current_interval_used_percent', 'current_interval_status', 'end_time'],
+      ['weekly', 'current_weekly_used_percent', 'current_weekly_status', 'weekly_end_time'],
+    ];
+    for (const [scope, usedKey, statusKey, resetKey] of scopes) {
+      const status = numberOf(row[statusKey]);
+      if (status === undefined) continue;
+      const used = percent(row[usedKey]);
+      windows.push({
+        scope,
+        label: text(row.model_name) ?? 'general',
+        usedPercent: used,
+        remainingPercent: used === undefined ? undefined : Math.max(0, 100 - used),
+        status,
+        resetAt: numberOf(row[resetKey]),
+      });
+    }
+  }
+  return windows;
+}
+
+/** Volcano Ark Coding Plan: Result.QuotaUsage[] with a used Percent per level. */
+const ARK_LEVEL_SCOPE = { session: 'interval', weekly: 'weekly', monthly: 'monthly' };
+export function parseArkQuota(result) {
+  const rows = isRecord(result) && Array.isArray(result.QuotaUsage) ? result.QuotaUsage : [];
+  const windows = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const used = numberOf(row.Percent);
+    const reset = numberOf(row.ResetTimestamp);
+    const level = (text(row.Level) ?? '').toLowerCase();
+    windows.push({
+      scope: ARK_LEVEL_SCOPE[level] ?? 'quota',
+      label: text(row.Level) ?? 'coding',
+      usedPercent: used,
+      remainingPercent: used === undefined ? undefined : Math.max(0, 100 - used),
+      status: used === undefined ? 1 : (used >= 100 ? 2 : 1),
+      resetAt: reset !== undefined && reset > 0 ? reset * (reset < 1e12 ? 1000 : 1) : undefined,
+    });
+  }
+  return windows;
+}
+
+async function probeMiniMaxBalance(baseURL, apiKey) {
+  let origin;
+  try { origin = new URL(baseURL).origin; } catch { return { kind: 'error', windows: [], message: '无效的接口地址' }; }
+  const response = await fetch(`${origin}/backend/account/token_plan/remains_percent`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
+  });
+  const body = await response.json().catch(() => undefined);
+  const base = isRecord(body) && isRecord(body.base_resp) ? body.base_resp : undefined;
+  if (!response.ok || (base !== undefined && numberOf(base.status_code) !== 0)) {
+    const detail = base !== undefined ? text(base.status_msg) : undefined;
+    return { kind: 'error', windows: [], message: `余额接口 HTTP ${response.status}${detail ? `：${detail}` : ''}` };
+  }
+  const windows = parseMiniMaxRemains(body);
+  if (windows.length === 0) return { kind: 'error', windows: [], message: '余额接口未返回配额数据' };
+  return { kind: 'ok', windows, message: '' };
+}
+
+const encodeRfc3986 = (value) => encodeURIComponent(value).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+const lowerKeys = (obj) => Object.fromEntries(Object.entries(obj ?? {}).map(([key, value]) => [key.toLowerCase(), value]));
+const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
+const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
+
+/** Volcano Engine V4 signature (HMAC-SHA256; the raw secret is the root key). */
+export function signVolcano({ method, url, headers, body, accessKey, secretKey, region, service, now }) {
+  const target = new URL(url);
+  const date = now ?? new Date();
+  const xDate = date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const shortDate = xDate.slice(0, 8);
+  const credentialScope = `${shortDate}/${region}/${service}/request`;
+  const allHeaders = { host: target.host, 'x-date': xDate, ...lowerKeys(headers) };
+  const signedNames = Object.keys(allHeaders).sort();
+  const canonicalHeaders = signedNames.map((name) => `${name}:${String(allHeaders[name]).trim()}\n`).join('');
+  const signedHeaders = signedNames.join(';');
+  const query = [...target.searchParams.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => `${encodeRfc3986(key)}=${encodeRfc3986(value)}`)
+    .join('&');
+  const canonicalRequest = [method.toUpperCase(), target.pathname || '/', query, canonicalHeaders, signedHeaders, sha256Hex(body ?? '')].join('\n');
+  const stringToSign = ['HMAC-SHA256', xDate, credentialScope, sha256Hex(canonicalRequest)].join('\n');
+  const kSigning = hmac(hmac(hmac(hmac(secretKey, shortDate), region), service), 'request');
+  const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+  return {
+    authorization: `HMAC-SHA256 Credential=${accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    xDate,
+  };
+}
+
+const ARK_AK_ALIASES = ['VOLC_ARK_ACCESS_KEY_ID', 'VOLC_ACCESS_KEY_ID', 'VOLC_ACCESSKEY', 'VOLCENGINE_ACCESS_KEY_ID'];
+const ARK_SK_ALIASES = ['VOLC_ARK_ACCESS_KEY_SECRET', 'VOLC_ACCESS_KEY_SECRET', 'VOLC_SECRETKEY', 'VOLC_SECRET_KEY', 'VOLCENGINE_ACCESS_KEY_SECRET'];
+/** Canonical credential refs the page writes; resolve also honours the aliases and ambient env. */
+const ARK_AK_REF = ARK_AK_ALIASES[0];
+const ARK_SK_REF = ARK_SK_ALIASES[0];
+
+/** Resolve Ark AK/SK from the DSH credential store first, then ambient fallbacks. */
+async function resolveArkKeys(ctx) {
+  let accessKey;
+  let secretKey;
+  for (const ref of ARK_AK_ALIASES) {
+    accessKey = await resolveApiKey(ctx, ref);
+    if (accessKey !== undefined) break;
+  }
+  for (const ref of ARK_SK_ALIASES) {
+    secretKey = await resolveApiKey(ctx, ref);
+    if (secretKey !== undefined) break;
+  }
+  return { accessKey, secretKey };
+}
+
+async function probeArkBalance(ctx) {
+  const { accessKey, secretKey } = await resolveArkKeys(ctx);
+  if (accessKey === undefined || secretKey === undefined) {
+    return { kind: 'unavailable', windows: [], message: 'Coding Plan 余额需在「更新模型」页面填写火山 AK/SK（保存到 DSH 凭据，无需系统环境变量）' };
+  }
+  const url = 'https://open.volcengineapi.com/?Action=GetCodingPlanUsage&Region=cn-beijing&Version=2024-01-01';
+  const body = '{}';
+  const headers = { 'content-type': 'application/json' };
+  const { authorization, xDate } = signVolcano({ method: 'POST', url, headers, body, accessKey, secretKey, region: 'cn-beijing', service: 'ark' });
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { ...headers, 'x-date': xDate, Authorization: authorization },
+    body,
+    signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
+  });
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const meta = isRecord(data) && isRecord(data.ResponseMetadata) ? data.ResponseMetadata : undefined;
+    const err = meta !== undefined && isRecord(meta.Error) ? meta.Error : undefined;
+    const detail = err !== undefined ? `${text(err.Code) ?? ''} ${text(err.Message) ?? ''}`.trim() : '';
+    return { kind: 'error', windows: [], message: `Coding Plan 接口 HTTP ${response.status}${detail ? `：${detail}` : ''}` };
+  }
+  const windows = parseArkQuota(isRecord(data) ? data.Result : undefined);
+  if (windows.length === 0) return { kind: 'error', windows: [], message: 'Coding Plan 接口未返回配额数据' };
+  return { kind: 'ok', windows, message: '' };
+}
+
+/**
+ * Bailian Token Plan usage is not exposed by the API key; it is read through the
+ * `bl` CLI (Console OAuth). `bl usage token-plan --output json --quiet` prints
+ * {per1MonthPercentage (used fraction 0..1), per1MonthResetTime (ms), hasQuotaData}.
+ * Banner / skill-sync noise goes to stderr, so we parse stdout only.
+ */
+function runBailian(args) {
+  return new Promise((resolve) => {
+    const entry = findBailianEntry();
+    if (entry === undefined) { resolve({ code: -1, stdout: '', stderr: '' }); return; }
+    let child;
+    try {
+      child = spawn(process.execPath, [entry, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch (error) {
+      resolve({ code: -2, stdout: '', stderr: messageOf(error) });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk) => { stdout = (stdout + chunk.toString()).slice(-65_536); });
+    child.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+    let settled = false;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      try { clearTimeout(timer); } catch { /* already cleared */ }
+      resolve({ code, stdout, stderr });
+    };
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } finish(-3); }, BAILIAN_QUERY_TIMEOUT_MS);
+    child.on('error', () => finish(-4));
+    child.on('exit', (code) => finish(code ?? -5));
+  });
+}
+
+/** Pull the monthly Token Plan usage out of `bl usage token-plan` stdout, tolerating any prefix noise. */
+export function parseTokenPlanUsage(stdout) {
+  const used = String(stdout ?? '').match(/"per1MonthPercentage"\s*:\s*(-?[0-9.eE+]+)/);
+  if (used === null) return undefined;
+  const fraction = Number(used[1]);
+  if (!Number.isFinite(fraction)) return undefined;
+  const has = String(stdout).match(/"hasQuotaData"\s*:\s*(true|false)/);
+  const reset = String(stdout).match(/"per1MonthResetTime"\s*:\s*([0-9]+)/);
+  const usedPercent = Math.min(100, Math.max(0, fraction * 100));
+  return {
+    usedPercent,
+    remainingPercent: Math.max(0, 100 - usedPercent),
+    hasQuota: has ? has[1] === 'true' : true,
+    resetAt: reset ? Number(reset[1]) : undefined,
+  };
+}
+
+async function probeQwenBalance() {
+  const out = await runBailian(['usage', 'token-plan', '--output', 'json', '--quiet', '--timeout', '30']);
+  if (out.code === -1) {
+    return { kind: 'unavailable', login: 'bailian', windows: [], message: '未找到 bl CLI（bailian-cli）；安装后可点「登录百炼」并读取额度' };
+  }
+  const parsed = parseTokenPlanUsage(out.stdout);
+  if (parsed === undefined) {
+    const hint = out.code !== 0 ? `（bl 退出码 ${out.code}）` : '';
+    return { kind: 'unavailable', login: 'bailian', windows: [], message: `未取到 Token Plan 额度${hint}；请先点「登录百炼」完成 OAuth 登录` };
+  }
+  if (parsed.hasQuota !== true) {
+    return { kind: 'unavailable', login: 'bailian', windows: [], message: '该百炼账号暂无 Token Plan 额度数据（可能未订阅该套餐）' };
+  }
+  const window = {
+    scope: 'monthly',
+    label: 'token plan',
+    usedPercent: parsed.usedPercent,
+    remainingPercent: parsed.remainingPercent,
+    status: parsed.usedPercent >= 100 ? 2 : 1,
+    resetAt: parsed.resetAt,
+  };
+  return { kind: 'ok', login: 'bailian', windows: [window], message: '' };
+}
+
+async function probeBalance(ctx, provider) {
+  const kind = balanceKind(provider);
+  const base = { provider: provider.id, name: provider.name, plan: '', kind, windows: [], low: false, message: '' };
+  if (kind === 'none') return { ...base, message: '无订阅计划' };
+  if (kind === 'qwen') {
+    const out = await probeQwenBalance();
+    return { ...base, plan: 'token', ...out, low: balanceLow(out.windows) };
+  }
+  const apiKey = await resolveApiKey(ctx, provider.apiKeyEnv);
+  if (apiKey === undefined && kind !== 'ark') return { ...base, plan: 'token', kind: 'unavailable', message: '未解析到 API Key' };
+  const plan = kind === 'ark' ? 'coding' : 'token';
+  try {
+    const out = kind === 'minimax' ? await probeMiniMaxBalance(provider.baseURL, apiKey) : await probeArkBalance(ctx);
+    return { ...base, plan, ...out, low: balanceLow(out.windows) };
+  } catch (error) {
+    return { ...base, plan, kind: 'error', message: messageOf(error) };
+  }
+}
+
+let balanceCache = { at: 0, payload: undefined };
+
+/** Every listed provider's subscription balance, plus the aggregate low flag. */
+export async function describeBalances(ctx, force = false) {
+  const now = Date.now();
+  if (!force && balanceCache.payload !== undefined && now - balanceCache.at < BALANCE_CACHE_MS) return balanceCache.payload;
+  const listed = await describeProviders(ctx);
+  if (listed.ok !== true) return { ok: false, error: listed.error };
+  const balances = await Promise.all(listed.providers.map((provider) => probeBalance(ctx, provider)));
+  const payload = { ok: true, version: HOST_VERSION, balances, low: balances.some((balance) => balance.low === true), updatedAt: now };
+  balanceCache = { at: now, payload };
+  return payload;
+}
+
+async function handleBalance(ctx, request) {
+  let force = false;
+  try { force = new URL(request.url).searchParams.get('force') === '1'; } catch { force = false; }
+  return Response.json(await describeBalances(ctx, force));
+}
+
+/** Whether Ark AK/SK resolve, with a masked AK tail; never exposes the secret. */
+async function arkCredStatus(ctx) {
+  const { accessKey, secretKey } = await resolveArkKeys(ctx);
+  return {
+    configured: accessKey !== undefined && secretKey !== undefined,
+    accessKeyConfigured: accessKey !== undefined,
+    secretKeyConfigured: secretKey !== undefined,
+    accessKeyMasked: accessKey !== undefined ? `…${accessKey.slice(-4)}` : '',
+  };
+}
+
+/** GET reports configuration state; POST stores (or clears) Ark AK/SK in the DSH credential store. */
+export async function handleArkCreds(ctx, request) {
+  if (request.method === 'GET') {
+    return Response.json({ ok: true, version: HOST_VERSION, ...(await arkCredStatus(ctx)) });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ ok: false, error: '请求体不是 JSON' }, { status: 400 });
+  }
+  if (!isRecord(body)) return Response.json({ ok: false, error: '请求体不是 JSON 对象' }, { status: 400 });
+  if (body.clear === true) {
+    await ctx.credentials.unset(ARK_AK_REF);
+    await ctx.credentials.unset(ARK_SK_REF);
+    balanceCache = { at: 0, payload: undefined };
+    return Response.json({ ok: true, version: HOST_VERSION, ...(await arkCredStatus(ctx)) });
+  }
+  const accessKey = text(body.accessKey);
+  const secretKey = text(body.secretKey);
+  if (accessKey === undefined || secretKey === undefined) {
+    return Response.json({ ok: false, error: '需要同时填写 Access Key ID 和 Secret Access Key' }, { status: 400 });
+  }
+  try {
+    await ctx.credentials.set(ARK_AK_REF, accessKey);
+    await ctx.credentials.set(ARK_SK_REF, secretKey);
+  } catch (error) {
+    return Response.json({ ok: false, error: `保存凭据失败：${messageOf(error)}` }, { status: 500 });
+  }
+  balanceCache = { at: 0, payload: undefined };
+  return Response.json({ ok: true, version: HOST_VERSION, ...(await arkCredStatus(ctx)) });
+}
+
+// ---------------------------------------------------------------------------
+// Bailian (Aliyun Model Studio) OAuth login. The `bl` CLI owns the browser and
+// the local callback; we only launch it, surface the authorization URL, and
+// track the child's exit. We never call `bl auth status` (it can hang on a slow
+// console refresh); exit code 0 is the success signal.
+// ---------------------------------------------------------------------------
+const BAILIAN_LOGIN_TIMEOUT_MS = 300_000;
+
+/** Locate the bailian-cli JS entry without hardcoding a user profile path. */
+function findBailianEntry() {
+  const rel = join('node_modules', 'bailian-cli', 'dist', 'bailian.mjs');
+  const roots = [];
+  if (process.env.APPDATA) roots.push(join(process.env.APPDATA, 'npm'));
+  const sep = process.platform === 'win32' ? ';' : ':';
+  for (const dir of (process.env.PATH ?? '').split(sep)) if (dir !== '') roots.push(dir);
+  for (const root of roots) {
+    const candidate = join(root, rel);
+    try { if (existsSync(candidate)) return candidate; } catch { /* unreadable root */ }
+  }
+  return undefined;
+}
+
+/** First authorization-looking URL the CLI prints, for manual opening. */
+function extractAuthUrl(output) {
+  const urls = output.match(/https?:\/\/[^\s"'<>]+/g) ?? [];
+  const auth = urls.find((u) => /oauth|signin|authorize|login|account\.aliyun|console\.aliyun/i.test(u));
+  return auth ?? urls.find((u) => u.includes('?')) ?? '';
+}
+
+let bailianLogin = { phase: 'idle', url: '', message: '', exitCode: null, startedAt: 0, child: undefined, timer: undefined, output: '' };
+
+function bailianState() {
+  return { phase: bailianLogin.phase, url: bailianLogin.url, message: bailianLogin.message, exitCode: bailianLogin.exitCode, startedAt: bailianLogin.startedAt };
+}
+
+function finishBailianLogin(phase, exitCode, message) {
+  if (bailianLogin.timer !== undefined) clearTimeout(bailianLogin.timer);
+  bailianLogin = { phase, url: bailianLogin.url, message, exitCode, startedAt: bailianLogin.startedAt, child: undefined, timer: undefined, output: bailianLogin.output };
+  if (phase === 'success') balanceCache = { at: 0, payload: undefined };
+}
+
+function startBailianLogin() {
+  if (bailianLogin.phase === 'waiting') return bailianState();
+  const entry = findBailianEntry();
+  if (entry === undefined) {
+    bailianLogin = { phase: 'failed', url: '', message: '未找到 bl CLI（bailian-cli）。请先安装：npm i -g bailian-cli', exitCode: null, startedAt: 0, child: undefined, timer: undefined, output: '' };
+    return bailianState();
+  }
+  let child;
+  try {
+    child = spawn(process.execPath, [entry, 'auth', 'login', '--oauth'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  } catch (error) {
+    bailianLogin = { phase: 'failed', url: '', message: `启动登录失败：${messageOf(error)}`, exitCode: null, startedAt: 0, child: undefined, timer: undefined, output: '' };
+    return bailianState();
+  }
+  bailianLogin = { phase: 'waiting', url: '', message: '已启动 OAuth 登录，请在浏览器完成授权', exitCode: null, startedAt: Date.now(), child, timer: undefined, output: '' };
+  const onData = (chunk) => {
+    bailianLogin.output = (bailianLogin.output + chunk.toString()).slice(-8000);
+    const url = extractAuthUrl(bailianLogin.output);
+    if (url !== '') bailianLogin.url = url;
+  };
+  child.stdout?.on('data', onData);
+  child.stderr?.on('data', onData);
+  child.on('error', (error) => finishBailianLogin('failed', null, `登录进程错误：${messageOf(error)}`));
+  child.on('exit', (code) => finishBailianLogin(code === 0 ? 'success' : 'failed', code, code === 0 ? '百炼登录成功' : `登录未完成（退出码 ${code ?? 'null'}）`));
+  bailianLogin.timer = setTimeout(() => {
+    try { child.kill(); } catch { /* already gone */ }
+    finishBailianLogin('failed', null, '登录超时（5 分钟未完成授权）');
+  }, BAILIAN_LOGIN_TIMEOUT_MS);
+  return bailianState();
+}
+
+export async function handleBailianLogin(ctx, request) {
+  if (request.method === 'GET') return Response.json({ ok: true, version: HOST_VERSION, ...bailianState() });
+  let body = {};
+  try { body = await request.json(); } catch { body = {}; }
+  if (isRecord(body) && body.cancel === true) {
+    if (bailianLogin.child !== undefined) { try { bailianLogin.child.kill(); } catch { /* already gone */ } }
+    finishBailianLogin('idle', null, '');
+    return Response.json({ ok: true, version: HOST_VERSION, ...bailianState() });
+  }
+  return Response.json({ ok: true, version: HOST_VERSION, ...startBailianLogin() });
+}
+
 async function refreshOne(ctx, target, profile, prune) {
   const result = {
     provider: target.id,
@@ -563,5 +1013,35 @@ export function apply(ctx) {
         fetch: (request) => handleUpdate(ctx, request),
       }),
     'model-refresh: update route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: ROUTE_BALANCE,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: (request) => handleBalance(ctx, request),
+      }),
+    'model-refresh: balance route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: ROUTE_ARK_CREDS,
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleArkCreds(ctx, request),
+      }),
+    'model-refresh: ark credentials route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: ROUTE_BAILIAN,
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleBailianLogin(ctx, request),
+      }),
+    'model-refresh: bailian login route',
   );
 }

@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     /** Row order among the sidebar's global panel rows (Plugins 0 … ssh 40). */
     const PANEL_ORDER = 50;
     /** The Host contract this page expects; index.js exports the same number as HOST_VERSION. */
-    const HOST_VERSION = 2;
+    const HOST_VERSION = 6;
 
     const TEXT = {
       en: {
@@ -48,6 +48,42 @@ window.__ModuleLoader__.load({
         estimated: 'capacity estimated',
         backup: (path) => `configuration backed up to ${path}`,
         failed: 'failed',
+        balanceTitle: 'Plan balance',
+        balanceRefresh: 'Refresh balance',
+        balanceLow: 'low',
+        lowBadge: 'Low balance',
+        lowTooltip: (lines) => `Plan balance low:\n${lines.join('\n')}`,
+        lowHint: 'One or more plans are running low; top up to avoid interruption.',
+        scopeInterval: '5h',
+        scopeWeekly: 'weekly',
+        scopeQuota: 'quota',
+        scopeMonthly: 'monthly',
+        remaining: (percent) => `${percent}% left`,
+        planToken: 'Token Plan',
+        planCoding: 'Coding Plan',
+        balanceUnavailable: 'Balance unavailable',
+        arkCredsTitle: 'Volcano Ark Coding Plan credentials',
+        arkCredsHint: 'Paste the IAM Access Key ID / Secret Access Key once; they are saved to the DSH credential store, not system environment variables.',
+        arkAkPlaceholder: 'Access Key ID (AK)',
+        arkSkPlaceholder: 'Secret Access Key (SK)',
+        arkSave: 'Save',
+        arkSaving: 'Saving…',
+        arkClear: 'Clear',
+        arkSaved: 'Saved. Refreshing balance…',
+        arkCleared: 'Credentials cleared.',
+        arkConfigured: 'Configured',
+        arkNotConfigured: 'Not configured yet — balance stays unavailable until you save AK/SK.',
+        bailianTitle: 'Bailian login (OAuth)',
+        bailianHint: 'Sign in to Aliyun Model Studio so Token Plan usage can be read. The Host launches the bl CLI, which opens your browser and handles the callback; finish authorization there.',
+        bailianLogin: 'Sign in to Bailian',
+        bailianRelogin: 'Sign in again',
+        bailianStarting: 'Starting…',
+        bailianCancel: 'Cancel',
+        bailianWaiting: 'Login started — finish authorization in your browser; this updates automatically.',
+        bailianOpenLink: 'Open the authorization page',
+        bailianSuccess: 'Signed in to Bailian.',
+        bailianFailed: 'Login did not complete.',
+        bailianIdle: 'Not signed in yet.',
       },
       zh: {
         entry: '更新模型',
@@ -78,6 +114,42 @@ window.__ModuleLoader__.load({
         estimated: '上限为估算值',
         backup: (path) => `配置已备份到 ${path}`,
         failed: '失败',
+        balanceTitle: '订阅余额',
+        balanceRefresh: '刷新余额',
+        balanceLow: '不足',
+        lowBadge: '余额不足',
+        lowTooltip: (lines) => `订阅余额不足：\n${lines.join('\n')}`,
+        lowHint: '有订阅计划余额不足，请及时充值以免中断。',
+        scopeInterval: '5小时',
+        scopeWeekly: '每周',
+        scopeQuota: '配额',
+        scopeMonthly: '每月',
+        remaining: (percent) => `剩余 ${percent}%`,
+        planToken: 'Token Plan',
+        planCoding: 'Coding Plan',
+        balanceUnavailable: '余额暂不可用',
+        arkCredsTitle: '火山 Ark Coding Plan 凭据',
+        arkCredsHint: '填写一次 IAM 的 Access Key ID / Secret Access Key，保存到 DSH 凭据存储，不写入系统环境变量。',
+        arkAkPlaceholder: 'Access Key ID（AK）',
+        arkSkPlaceholder: 'Secret Access Key（SK）',
+        arkSave: '保存',
+        arkSaving: '保存中…',
+        arkClear: '清除',
+        arkSaved: '已保存，正在刷新余额…',
+        arkCleared: '已清除凭据。',
+        arkConfigured: '已配置',
+        arkNotConfigured: '尚未配置——保存 AK/SK 后才会显示余额。',
+        bailianTitle: '百炼登录（OAuth）',
+        bailianHint: '登录阿里云百炼，以便读取 Token Plan 用量。宿主会启动 bl CLI，由它打开浏览器并处理回调，请在浏览器里完成授权。',
+        bailianLogin: '登录百炼',
+        bailianRelogin: '重新登录',
+        bailianStarting: '启动中…',
+        bailianCancel: '取消',
+        bailianWaiting: '已启动登录——请在浏览器完成授权，这里会自动更新。',
+        bailianOpenLink: '打开授权页面',
+        bailianSuccess: '已登录百炼。',
+        bailianFailed: '登录未完成。',
+        bailianIdle: '尚未登录。',
       },
     };
 
@@ -157,11 +229,56 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ---- Subscription balance: a module-level store polled every 2 minutes ----
+    const BALANCE_POLL_MS = 120_000;
+    const balanceState = { available: false, low: false, balances: [], updatedAt: 0, error: '' };
+    const balanceListeners = new Set();
+    const notifyBalance = () => balanceListeners.forEach((listener) => listener());
+    const useBalance = () => {
+      const [, bump] = useState(0);
+      useEffect(() => {
+        const notify = () => bump((value) => value + 1);
+        balanceListeners.add(notify);
+        return () => { balanceListeners.delete(notify); };
+      }, []);
+      return balanceState;
+    };
+    async function pollBalance(force) {
+      try {
+        const data = await request(`/api/model-refresh/balance${force ? '?force=1' : ''}`);
+        balanceState.available = true;
+        balanceState.balances = Array.isArray(data.balances) ? data.balances : [];
+        balanceState.low = data.low === true;
+        balanceState.updatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : Date.now();
+        balanceState.error = '';
+      } catch (error) {
+        // An older Host without the route, or a network error: never raise the red dot.
+        balanceState.available = false;
+        balanceState.low = false;
+        balanceState.error = String(error?.message ?? error);
+      }
+      notifyBalance();
+    }
+    const balanceByProvider = (id) => balanceState.balances.find((balance) => balance.provider === id);
+    const scopeLabel = (scope, t) => (scope === 'weekly' ? t.scopeWeekly : scope === 'monthly' ? t.scopeMonthly : scope === 'quota' ? t.scopeQuota : t.scopeInterval);
+    const balanceSummary = (balance, t) => {
+      if (balance.kind !== 'ok') return balance.message || t.balanceUnavailable;
+      const live = (balance.windows ?? []).filter((window) => window.status !== 3 && typeof window.remainingPercent === 'number');
+      if (live.length === 0) return balance.message || t.balanceUnavailable;
+      return live.map((window) => `${scopeLabel(window.scope, t)} ${t.remaining(Math.round(window.remainingPercent))}`).join(' · ');
+    };
+    const lowBalances = () => balanceState.balances.filter((balance) => balance.low === true);
+    const lowTooltip = (t) => {
+      const lows = lowBalances();
+      return lows.length === 0 ? '' : t.lowTooltip(lows.map((balance) => `${balance.name}：${balanceSummary(balance, t)}`));
+    };
+
     /** The sidebar row glyph; the shell owns the button, label, tooltip and active state. */
     function PanelIcon(props) {
+      const balance = useBalance();
       const size = props?.size;
       const edge = Number.isFinite(size) && size > 0 ? size : 16;
-      return h('svg', {
+      const glyph = h('svg', {
         'data-dsh-panel-entry': PANEL_ID,
         viewBox: '0 0 16 16',
         width: edge,
@@ -177,6 +294,50 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M12.2 1.9v2.6H9.6' }),
       h('path', { d: 'M13.5 8a5.5 5.5 0 0 1-9.4 3.9' }),
       h('path', { d: 'M3.8 14.1v-2.6h2.6' }));
+      if (!balance.low) return glyph;
+      // A persistent red corner block, visible collapsed and expanded alike; its
+      // native title is the hover hint naming the low providers and their balance.
+      return h('span', { style: { position: 'relative', display: 'inline-flex' } },
+        glyph,
+        h('span', {
+          title: lowTooltip(dict()),
+          style: {
+            position: 'absolute',
+            top: '-2px',
+            right: '-2px',
+            width: '7px',
+            height: '7px',
+            borderRadius: '2px',
+            background: 'var(--dsw-alias-state-error-primary)',
+            boxShadow: '0 0 0 1.5px var(--dsw-alias-bg-layer-1)',
+          },
+        }));
+    }
+
+    /** Expanded-row trailing text: a red "low balance" marker beside the title. */
+    function PanelTrailing(props) {
+      const balance = useBalance();
+      const t = useText();
+      if (!balance.low || !props?.wide) return null;
+      return h('span', {
+        title: lowTooltip(t),
+        style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px', fontWeight: 600, whiteSpace: 'nowrap' },
+      }, t.lowBadge);
+    }
+
+    /** One provider's balance line under its name in the checkbox list. */
+    function BalanceLine({ provider, t }) {
+      const balance = useBalance();
+      const entry = balanceByProvider(provider.id);
+      if (!balance.available || entry === undefined || entry.plan === '') return null;
+      const low = entry.low === true;
+      const planLabel = entry.plan === 'coding' ? t.planCoding : t.planToken;
+      return h('div', {
+        style: { ...secondaryStyle, color: low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' },
+        title: entry.kind === 'ok' ? undefined : entry.message,
+      },
+      `${planLabel} · ${balanceSummary(entry, t)}`,
+      low ? h('span', { style: { fontWeight: 600 } }, `  ${t.balanceLow}`) : null);
     }
 
     function ProviderRow({ provider, checked, onToggle, t }) {
@@ -207,7 +368,8 @@ window.__ModuleLoader__.load({
           `${t.models(provider.modelCount)} · ${hostOf(provider.baseURL)} · `,
           h('span', {
             style: { color: provider.hasKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
-          }, provider.hasKey ? t.keyReady : t.keyMissing))));
+          }, provider.hasKey ? t.keyReady : t.keyMissing)),
+        h(BalanceLine, { provider, t })));
     }
 
     function ResultRow({ item, t }) {
@@ -251,6 +413,195 @@ window.__ModuleLoader__.load({
       lines);
     }
 
+    /** One-time entry of the Volcano Ark IAM AK/SK, persisted to the DSH credential store. */
+    function ArkCredsForm({ t }) {
+      const [status, setStatus] = useState(null);
+      const [ak, setAk] = useState('');
+      const [sk, setSk] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [note, setNote] = useState('');
+      const [error, setError] = useState('');
+
+      const refresh = useCallback(async () => {
+        try { setStatus(await request('/api/model-refresh/ark-credentials')); } catch { setStatus(null); }
+      }, []);
+      useEffect(() => { void refresh(); }, [refresh]);
+
+      const save = useCallback(async () => {
+        if (busy || ak.trim() === '' || sk.trim() === '') return;
+        setBusy(true); setError(''); setNote('');
+        try {
+          const data = await request('/api/model-refresh/ark-credentials', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ accessKey: ak.trim(), secretKey: sk.trim() }),
+          });
+          setStatus(data); setAk(''); setSk(''); setNote(t.arkSaved);
+          void pollBalance(true);
+        } catch (err) {
+          setError(String(err?.message ?? err));
+        } finally {
+          setBusy(false);
+        }
+      }, [busy, ak, sk, t]);
+
+      const clear = useCallback(async () => {
+        if (busy) return;
+        setBusy(true); setError(''); setNote('');
+        try {
+          const data = await request('/api/model-refresh/ark-credentials', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ clear: true }),
+          });
+          setStatus(data); setNote(t.arkCleared);
+          void pollBalance(true);
+        } catch (err) {
+          setError(String(err?.message ?? err));
+        } finally {
+          setBusy(false);
+        }
+      }, [busy, t]);
+
+      const inputStyle = {
+        width: '100%',
+        boxSizing: 'border-box',
+        padding: '6px 8px',
+        borderRadius: '6px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)',
+        fontSize: '12px',
+      };
+      const actionStyle = { ...linkButtonStyle, color: 'var(--dsw-alias-label-primary)', fontWeight: 600, cursor: 'pointer' };
+      const disabledStyle = { ...actionStyle, opacity: 0.5, cursor: 'default' };
+      const saveDisabled = busy || ak.trim() === '' || sk.trim() === '';
+      return h('div', {
+        style: { display: 'grid', gap: '8px', padding: '10px', borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-2)' },
+      },
+      h('div', { style: { fontWeight: 600 } }, t.arkCredsTitle),
+      h('div', { style: secondaryStyle }, t.arkCredsHint),
+      status !== null && status.configured === true
+        ? h('div', { style: secondaryStyle }, `${t.arkConfigured}${status.accessKeyMasked ? `（AK ${status.accessKeyMasked}）` : ''}`)
+        : h('div', { style: warnStyle }, t.arkNotConfigured),
+      h('input', {
+        type: 'text', value: ak, placeholder: t.arkAkPlaceholder, autoComplete: 'off', spellCheck: false,
+        onChange: (event) => setAk(event.target.value), style: inputStyle,
+      }),
+      h('input', {
+        type: 'password', value: sk, placeholder: t.arkSkPlaceholder, autoComplete: 'new-password',
+        onChange: (event) => setSk(event.target.value), style: inputStyle,
+      }),
+      h('div', { style: { display: 'flex', gap: '16px', alignItems: 'center' } },
+        h('button', { type: 'button', disabled: saveDisabled, onClick: () => { void save(); }, style: saveDisabled ? disabledStyle : actionStyle }, busy ? t.arkSaving : t.arkSave),
+        status !== null && status.configured === true
+          ? h('button', { type: 'button', disabled: busy, onClick: () => { void clear(); }, style: busy ? disabledStyle : actionStyle }, t.arkClear)
+          : null),
+      note !== '' ? h('div', { style: secondaryStyle }, note) : null,
+      error !== '' ? h('div', { style: warnStyle }, error) : null);
+    }
+
+    /** One-click Bailian OAuth login: launches `bl auth login --oauth` on the Host and tracks it. */
+    function BailianLogin({ t }) {
+      const [state, setState] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const phase = state?.phase ?? 'idle';
+      const waiting = phase === 'waiting';
+
+      const refresh = useCallback(async () => {
+        try { setState(await request('/api/model-refresh/bailian-login')); } catch { /* keep last */ }
+      }, []);
+      useEffect(() => { void refresh(); }, [refresh]);
+
+      // While a login is in flight, poll the Host until it reaches a terminal phase.
+      useEffect(() => {
+        if (!waiting) return undefined;
+        const timer = setInterval(() => { void refresh(); }, 2000);
+        return () => clearInterval(timer);
+      }, [waiting, refresh]);
+
+      // A successful login invalidates the balance cache on the Host; refresh once.
+      useEffect(() => { if (phase === 'success') void pollBalance(true); }, [phase]);
+
+      const login = useCallback(async () => {
+        if (busy || waiting) return;
+        setBusy(true); setError('');
+        try {
+          setState(await request('/api/model-refresh/bailian-login', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+          }));
+        } catch (err) { setError(String(err?.message ?? err)); }
+        finally { setBusy(false); }
+      }, [busy, waiting]);
+
+      const cancel = useCallback(async () => {
+        if (busy) return;
+        setBusy(true); setError('');
+        try {
+          setState(await request('/api/model-refresh/bailian-login', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cancel: true }),
+          }));
+        } catch (err) { setError(String(err?.message ?? err)); }
+        finally { setBusy(false); }
+      }, [busy]);
+
+      const actionStyle = { ...linkButtonStyle, color: 'var(--dsw-alias-label-primary)', fontWeight: 600, cursor: 'pointer' };
+      const disabledStyle = { ...actionStyle, opacity: 0.5, cursor: 'default' };
+      const statusLine = phase === 'success' ? t.bailianSuccess
+        : phase === 'failed' ? (state?.message || t.bailianFailed)
+        : phase === 'waiting' ? t.bailianWaiting
+        : t.bailianIdle;
+      const statusStyle = phase === 'success' ? { ...secondaryStyle, color: 'var(--dsw-alias-state-success-primary)' }
+        : phase === 'failed' ? warnStyle : secondaryStyle;
+      return h('div', {
+        style: { display: 'grid', gap: '8px', padding: '10px', borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-2)' },
+      },
+      h('div', { style: { fontWeight: 600 } }, t.bailianTitle),
+      h('div', { style: secondaryStyle }, t.bailianHint),
+      h('div', { style: statusStyle }, statusLine),
+      waiting && state?.url ? h('a', { href: state.url, target: '_blank', rel: 'noreferrer', style: { ...linkButtonStyle, wordBreak: 'break-all' } }, t.bailianOpenLink) : null,
+      h('div', { style: { display: 'flex', gap: '16px', alignItems: 'center' } },
+        waiting
+          ? h('button', { type: 'button', disabled: busy, onClick: () => { void cancel(); }, style: busy ? disabledStyle : actionStyle }, t.bailianCancel)
+          : h('button', { type: 'button', disabled: busy, onClick: () => { void login(); }, style: busy ? disabledStyle : actionStyle }, busy ? t.bailianStarting : (phase === 'success' ? t.bailianRelogin : t.bailianLogin))),
+      error !== '' ? h('div', { style: warnStyle }, error) : null);
+    }
+
+    /** A card summarising every subscription plan's balance, with a manual refresh. */
+    function BalancePanel({ t }) {
+      const balance = useBalance();
+      if (!balance.available) return null;
+      const entries = balance.balances.filter((entry) => entry.plan !== '');
+      if (entries.length === 0) return null;
+      return h('div', { style: cardStyle },
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' } },
+          h('div', { style: { fontWeight: 600 } }, t.balanceTitle),
+          h('button', { type: 'button', onClick: () => { void pollBalance(true); }, style: linkButtonStyle }, t.balanceRefresh)),
+        h('div', { style: { display: 'grid', gap: '6px' } },
+          entries.map((entry) => h('div', {
+            key: entry.provider,
+            style: {
+              display: 'grid',
+              gap: '2px',
+              padding: '6px 8px',
+              borderRadius: '8px',
+              background: 'var(--dsw-alias-bg-layer-2)',
+              borderLeft: `3px solid ${entry.low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-border-l1)'}`,
+            },
+          },
+          h('div', null,
+            h('span', { style: { fontWeight: 600 } }, entry.name),
+            h('span', { style: secondaryStyle }, `  ${entry.plan === 'coding' ? t.planCoding : t.planToken}`),
+            entry.low ? h('span', { style: { color: 'var(--dsw-alias-state-error-primary)', fontWeight: 600 } }, `  ${t.balanceLow}`) : null),
+          h('div', {
+            style: { ...secondaryStyle, color: entry.low ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' },
+          }, balanceSummary(entry, t))))),
+        balance.low ? h('div', { style: warnStyle }, t.lowHint) : null,
+        entries.some((entry) => entry.plan === 'coding') ? h(ArkCredsForm, { t }) : null,
+        entries.some((entry) => entry.login === 'bailian') ? h(BailianLogin, { t }) : null);
+    }
+
     function ModelRefreshPage() {
       const t = useText();
       const [providers, setProviders] = useState(null);
@@ -275,7 +626,7 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
-      useEffect(() => { void load(); }, [load]);
+      useEffect(() => { void load(); void pollBalance(true); }, [load]);
 
       const toggle = useCallback((id) => {
         setSelected((previous) => {
@@ -324,6 +675,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'grid', gap: '4px' } },
             h('div', { style: { fontWeight: 600, fontSize: '18px' } }, t.title),
             h('div', { style: secondaryStyle }, t.hint)),
+          h(BalancePanel, { t }),
           h('div', { style: cardStyle },
             h('div', { style: { display: 'grid', gap: '6px' } }, rows),
             h('label', {
@@ -404,10 +756,23 @@ window.__ModuleLoader__.load({
         { name: 'sidebar.panellist', id: PANEL_ID, order: PANEL_ORDER, label: () => dict().entry },
         PanelIcon,
       ));
+      // Expanded rows show a red "low balance" marker beside the title; the icon's
+      // corner block already covers the collapsed rail.
+      ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register(
+        { name: 'sidebar.panellist.trailing', id: PANEL_ID },
+        PanelTrailing,
+      ));
       ctx.slots.inject('main', () => ctx.slots.register(
         { name: 'main', key: PANEL_ID },
         ModelRefreshPage,
       ));
+      // Poll subscription balance every 2 minutes for as long as the plugin is loaded,
+      // independent of whether the page is open, so the sidebar marker stays current.
+      ctx.effect(() => {
+        void pollBalance(false);
+        const timer = setInterval(() => { void pollBalance(false); }, BALANCE_POLL_MS);
+        return () => clearInterval(timer);
+      }, 'model-refresh: balance poller');
     }
 
     return { inject, apply };

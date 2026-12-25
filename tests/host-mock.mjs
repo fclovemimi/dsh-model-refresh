@@ -5,13 +5,22 @@ import http from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeProviders, updateProviders } from '../index.js';
+import { describeProviders, updateProviders, describeBalances, handleArkCreds, handleBailianLogin } from '../index.js';
 
 let advertised = ['MiniMax-M4', 'MiniMax-M5', 'text-embedding-3-small'];
+let balanceFixture = {
+  model_name: 'general',
+  current_interval_used_percent: '0%', current_interval_status: 1, end_time: 1787554800,
+  current_weekly_used_percent: '3%', current_weekly_status: 1, weekly_end_time: 1788105600,
+};
 const server = http.createServer((request, response) => {
   if (request.url.startsWith('/anthropic/v1/models') && request.headers['x-api-key'] === 'sk-test') {
     response.writeHead(200, { 'content-type': 'application/json' });
     return response.end(JSON.stringify({ data: advertised.map((id) => ({ id })), has_more: false }));
+  }
+  if (request.url.startsWith('/backend/account/token_plan/remains_percent') && request.headers.authorization === 'Bearer sk-test') {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    return response.end(JSON.stringify({ model_remains: [balanceFixture] }));
   }
   response.writeHead(401, { 'content-type': 'application/json' });
   response.end(JSON.stringify({ error: 'unauthorized' }));
@@ -49,6 +58,14 @@ const piAi = {
   },
 };
 let edits = 0;
+const credStore = new Map();
+// Keep the Ark credential tests independent of any ambient VOLC_* environment.
+const arkEnvNames = [
+  'VOLC_ARK_ACCESS_KEY_ID', 'VOLC_ACCESS_KEY_ID', 'VOLC_ACCESSKEY', 'VOLCENGINE_ACCESS_KEY_ID',
+  'VOLC_ARK_ACCESS_KEY_SECRET', 'VOLC_ACCESS_KEY_SECRET', 'VOLC_SECRETKEY', 'VOLC_SECRET_KEY', 'VOLCENGINE_ACCESS_KEY_SECRET',
+];
+const savedArkEnv = arkEnvNames.map((name) => [name, process.env[name]]);
+for (const name of arkEnvNames) delete process.env[name];
 const ctx = {
   configEditor: {
     documentPath,
@@ -77,14 +94,20 @@ const ctx = {
     ],
   },
   credentials: {
-    resolve: async (ref) => (ref === 'MINIMAX_CN_API_KEY' ? { value: 'sk-test' } : undefined),
+    resolve: async (ref) => {
+      if (credStore.has(ref)) return { value: credStore.get(ref), source: 'store' };
+      if (ref === 'MINIMAX_CN_API_KEY') return { value: 'sk-test', source: 'env' };
+      return undefined;
+    },
+    set: async (ref, value) => { credStore.set(ref, value); },
+    unset: async (ref) => { credStore.delete(ref); },
   },
 };
 
 // Listing: API-bound providers only.
 const listed = await describeProviders(ctx);
 assert.equal(listed.ok, true);
-assert.equal(listed.version, 2);
+assert.equal(listed.version, 6);
 assert.deepEqual(listed.providers.map((provider) => provider.id), ['minimax-cn', 'local']);
 assert.equal(listed.providers[0].name, 'MiniMax');
 assert.equal(listed.providers[0].hasKey, true);
@@ -176,6 +199,73 @@ assert.equal(failedProbe.updated, 0);
 assert.equal(failedProbe.results[0].provider, 'local');
 assert.equal(failedProbe.results[0].status, 'error');
 assert.deepEqual(failedProbe.results[1].removed, []);
+
+// Balance: a healthy plan raises no flag; a nearly-exhausted window does.
+const healthy = await describeBalances(ctx, true);
+assert.equal(healthy.ok, true);
+assert.equal(healthy.version, 6);
+assert.equal(healthy.low, false);
+const mmBalance = healthy.balances.find((balance) => balance.provider === 'minimax-cn');
+assert.equal(mmBalance.kind, 'ok');
+assert.equal(mmBalance.plan, 'token');
+assert.equal(mmBalance.windows.length, 2);
+assert.equal(mmBalance.windows[0].remainingPercent, 100);
+assert.equal(healthy.balances.find((balance) => balance.provider === 'local').kind, 'none');
+
+balanceFixture = {
+  model_name: 'general',
+  current_interval_used_percent: '95%', current_interval_status: 1, end_time: 1787554800,
+  current_weekly_used_percent: '3%', current_weekly_status: 1, weekly_end_time: 1788105600,
+};
+const lowBalance = await describeBalances(ctx, true);
+assert.equal(lowBalance.low, true);
+assert.equal(lowBalance.balances.find((balance) => balance.provider === 'minimax-cn').low, true);
+
+// Ark credentials: stored in the DSH credential store, never in system env.
+const arkUrl = 'http://localhost/api/model-refresh/ark-credentials';
+const arkGet = () => handleArkCreds(ctx, new Request(arkUrl, { method: 'GET' }));
+const arkPost = (body) => handleArkCreds(ctx, new Request(arkUrl, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+}));
+const before = await (await arkGet()).json();
+assert.equal(before.ok, true);
+assert.equal(before.version, 6);
+assert.equal(before.configured, false);
+// Missing one half is rejected and nothing is stored.
+assert.equal((await arkPost({ accessKey: 'AK-only' })).status, 400);
+assert.equal(credStore.size, 0);
+// Save both halves: configured, AK masked, secret never echoed, no env written.
+const saved = await (await arkPost({ accessKey: 'AKIA1234567890EXAMPLE', secretKey: 'super-secret-value' })).json();
+assert.equal(saved.ok, true);
+assert.equal(saved.configured, true);
+assert.equal(saved.accessKeyConfigured, true);
+assert.equal(saved.secretKeyConfigured, true);
+assert.equal(saved.accessKeyMasked, '…MPLE');
+assert.equal(JSON.stringify(saved).includes('super-secret-value'), false);
+assert.equal(credStore.get('VOLC_ARK_ACCESS_KEY_ID'), 'AKIA1234567890EXAMPLE');
+assert.equal(credStore.get('VOLC_ARK_ACCESS_KEY_SECRET'), 'super-secret-value');
+assert.equal(process.env.VOLC_ARK_ACCESS_KEY_ID, undefined);
+assert.equal(process.env.VOLC_ARK_ACCESS_KEY_SECRET, undefined);
+// GET now reports configured; clear removes both.
+assert.equal((await (await arkGet()).json()).configured, true);
+const cleared = await (await arkPost({ clear: true })).json();
+assert.equal(cleared.configured, false);
+assert.equal(credStore.size, 0);
+for (const [name, value] of savedArkEnv) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+
+// Bailian login: GET reports idle without launching anything; cancel on idle is a no-op.
+// (A real POST start would spawn `bl auth login --oauth`, so the mock only exercises
+// the read-only and cancel paths.)
+const bailianUrl = 'http://localhost/api/model-refresh/bailian-login';
+const bailianGet = await (await handleBailianLogin(ctx, new Request(bailianUrl, { method: 'GET' }))).json();
+assert.equal(bailianGet.ok, true);
+assert.equal(bailianGet.version, 6);
+assert.equal(bailianGet.phase, 'idle');
+const bailianCancel = await (await handleBailianLogin(ctx, new Request(bailianUrl, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cancel: true }),
+}))).json();
+assert.equal(bailianCancel.ok, true);
+assert.equal(bailianCancel.phase, 'idle');
 
 server.close();
 console.log('host mock tests passed');
