@@ -177,6 +177,59 @@ assert.equal(clientHelpers.resetText(0, en, fixedNow), '');
 assert.equal(clientHelpers.resetText(fixedNow + 86_400_000, zh, fixedNow), '1 天后刷新');
 assert.equal(clientHelpers.fmtStamp(new Date(2026, 11, 27, 8, 5, 59).getTime()), '2026-12-27 08:05');
 
+// --- browser helpers: balance auto-refresh interval setting ------------------
+assert.equal(clientHelpers.BALANCE_INTERVAL_DEFAULT, 2);
+assert.equal(clientHelpers.BALANCE_INTERVAL_KEY, 'dsh-model-refresh:balance-interval-minutes');
+for (const [value, expected] of [[2, 2], ['15', 15], [' 1440 ', 1440], ['1', 1], [1, 1]]) {
+  assert.equal(clientHelpers.parseIntervalMinutes(value), expected, String(value));
+}
+for (const bad of [0, 1441, -5, 1.5, '1.5', '', '  ', 'abc', null, undefined, true, {}]) {
+  assert.equal(clientHelpers.parseIntervalMinutes(bad), null, `reject ${String(bad)}`);
+}
+assert.equal(clientHelpers.intervalMsFor(2), 120_000);
+assert.equal(clientHelpers.intervalMsFor(7), 420_000);
+// Loading the client without browser storage must not throw, and uses 2 minutes.
+assert.equal(typeof clientHelpers.readStoredIntervalMinutes(), 'number');
+assert.equal(clientHelpers.balanceInterval.minutes, clientHelpers.BALANCE_INTERVAL_DEFAULT);
+
+// A module instance given a working storage remembers the chosen interval across loads.
+const loadClientWithStorage = (storage) => {
+  let entry;
+  new Function('window', 'localStorage', clientSource)({ __ModuleLoader__: { load(value) { entry = value; } } }, storage);
+  return entry.factory(() => reactStub).__test;
+};
+const memoryStore = new Map();
+const fakeStorage = {
+  getItem: (key) => (memoryStore.has(key) ? memoryStore.get(key) : null),
+  setItem: (key, value) => { memoryStore.set(key, String(value)); },
+  removeItem: (key) => { memoryStore.delete(key); },
+};
+const storedHelpers = loadClientWithStorage(fakeStorage);
+assert.equal(storedHelpers.balanceInterval.minutes, 2);
+assert.equal(storedHelpers.setBalanceIntervalMinutes(15), true);
+assert.equal(memoryStore.get('dsh-model-refresh:balance-interval-minutes'), '15');
+assert.equal(storedHelpers.balanceInterval.minutes, 15);
+assert.equal(storedHelpers.readStoredIntervalMinutes(), 15);
+// A fresh load (reload / next DSH start on the same origin) restores the stored value.
+assert.equal(loadClientWithStorage(fakeStorage).balanceInterval.minutes, 15);
+// Corrupt or out-of-range stored values fall back to the default.
+memoryStore.set('dsh-model-refresh:balance-interval-minutes', 'soon');
+assert.equal(storedHelpers.readStoredIntervalMinutes(), 2);
+memoryStore.set('dsh-model-refresh:balance-interval-minutes', '0');
+assert.equal(storedHelpers.readStoredIntervalMinutes(), 2);
+memoryStore.set('dsh-model-refresh:balance-interval-minutes', '1441');
+assert.equal(storedHelpers.readStoredIntervalMinutes(), 2);
+// Storage that refuses reads/writes: default is used, a save still applies for this session.
+const refusedStorage = {
+  getItem: () => { throw new Error('storage denied'); },
+  setItem: () => { throw new Error('storage denied'); },
+};
+const refusedHelpers = loadClientWithStorage(refusedStorage);
+assert.equal(refusedHelpers.balanceInterval.minutes, 2);
+assert.equal(refusedHelpers.setBalanceIntervalMinutes(10), false);
+assert.equal(refusedHelpers.balanceInterval.minutes, 10);
+assert.equal(refusedHelpers.readStoredIntervalMinutes(), 2);
+
 const listen = (handler) => new Promise((resolve) => {
   const server = http.createServer(handler);
   server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));

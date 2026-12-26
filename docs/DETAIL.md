@@ -18,7 +18,8 @@
 
 1. **页头**：标题、说明，以及供应商总数 / 密钥可用数统计。
 2. **订阅余额**：每个订阅计划一行，带剩余量进度条（按余量绿 / 黄 / 红着色）和刷新倒计时
-   （如「4 小时后刷新」，悬停看确切的本地时间）；可手动刷新。
+   （如「4 小时后刷新」，悬停看确切的本地时间）；可手动刷新。标题下方是「自动刷新间隔」设置
+   （每 N 分钟，保存后生效）。
 3. **订阅连接 / 登录**：火山 Ark 的 AK/SK 录入与百炼 OAuth 登录，仅在需要时出现。
 4. **模型供应商**：列表行含复选框、首字母徽标、名称、id、密钥状态、接口域名、模型数量，
    选中态高亮；底部为「以接口为准」开关、已选计数与「更新」按钮。
@@ -51,6 +52,14 @@ v1.3.0 起，每个窗口在进度条下方显示距下次刷新的倒计时（�
 显示「即将刷新」），悬停可看本地时间的刷新时刻；到达刷新时刻后自动重新读取一次余额。
 三家接口返回的刷新时间统一归一化为毫秒时间戳（`resetAt`），倒计时据此计算。
 
+v1.4.0 起，余额自动刷新的间隔可以在卡片标题下方自己设置：在「自动刷新间隔」里填
+1–1440 的整数分钟（默认 2 分钟）后点「保存」或按回车，轮询计时器会从此刻起按新间隔重新计时，
+以后每一轮都沿用该值（保存不额外触发一次请求）。「刷新」按钮保留，点击立即强制刷新一次，
+不改变自动刷新的计时；到达窗口刷新时间点的主动拉取同样保留。
+设置保存在浏览器 `localStorage`（键 `dsh-model-refresh:balance-interval-minutes`），
+刷新页面后在同一个 DSH 页面地址下仍然有效；同一地址的其他窗口会通过 `storage` 事件即时跟随。
+浏览器存储不可用（读不到或写不进）时退回默认 2 分钟，保存后仅在本次运行内生效并给出提示。
+
 ## What it does
 
 The "Update models" panel in the sidebar lists the pi-ai providers bound to an API
@@ -73,6 +82,17 @@ Since v1.3.0 each window shows a countdown to its next reset under the bar (refr
 30 seconds; "resetting soon" in the final minute), with the exact local reset time on
 hover, and the balance is re-read once the reset moment passes. Reset timestamps from all
 three providers are normalized to epoch milliseconds (`resetAt`).
+
+Since v1.4.0 the auto-refresh cadence is a setting in the balance card: enter a whole number
+of minutes from 1 to 1440 (default 2) and press Save (or Enter). The poll timer restarts
+from that moment with the new interval and keeps using it for every later round; saving
+does not send an extra request. The manual "Refresh" button is unchanged: it forces an
+immediate refresh without touching the timer, and the re-read at a window's reset moment
+stays in place as well. The value is kept in browser `localStorage` under
+`dsh-model-refresh:balance-interval-minutes`, so it survives a page reload on the same DSH
+page origin; other windows on that origin follow it through the `storage` event. When
+browser storage is unavailable the plugin falls back to 2 minutes (a save then applies only
+to the current session and says so).
 
 As of v1.2.0 the page is a set of cards — header, balance, subscriptions & login, providers,
 and results — styled entirely from DSH theme tokens so it adapts to light and dark mode.

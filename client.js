@@ -50,6 +50,14 @@ window.__ModuleLoader__.load({
         failed: 'failed',
         balanceTitle: 'Plan balance',
         balanceRefresh: 'Refresh',
+        balanceAutoRefresh: 'Auto-refresh',
+        balanceRefreshEvery: 'every',
+        balanceRefreshMinutes: 'min',
+        balanceRefreshRange: 'Enter a whole number from 1 to 1440.',
+        balanceRefreshInvalid: 'Use a whole number from 1 to 1440.',
+        balanceRefreshSave: 'Save',
+        balanceRefreshSaved: 'Saved; the new interval applies from now on.',
+        balanceRefreshUnsaved: 'Applied, but browser storage is unavailable: DSH falls back to 2 minutes after a restart.',
         balanceLow: 'low',
         lowBadge: 'Low balance',
         lowTooltip: (lines) => `Plan balance low:\n${lines.join('\n')}`,
@@ -134,6 +142,14 @@ window.__ModuleLoader__.load({
         failed: '失败',
         balanceTitle: '订阅余额',
         balanceRefresh: '刷新',
+        balanceAutoRefresh: '自动刷新间隔',
+        balanceRefreshEvery: '每',
+        balanceRefreshMinutes: '分钟',
+        balanceRefreshRange: '填 1–1440 的整数',
+        balanceRefreshInvalid: '请输入 1–1440 的整数',
+        balanceRefreshSave: '保存',
+        balanceRefreshSaved: '已保存，之后按新间隔自动刷新',
+        balanceRefreshUnsaved: '已生效，但没能写入浏览器本地存储；DSH 重启后会恢复为 2 分钟',
         balanceLow: '不足',
         lowBadge: '余额不足',
         lowTooltip: (lines) => `订阅余额不足：\n${lines.join('\n')}`,
@@ -254,6 +270,10 @@ window.__ModuleLoader__.load({
 .mrz-btn-primary:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
 .mrz-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; outline: none; transition: border-color .15s ease, box-shadow .15s ease; }
 .mrz-input:focus { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent); }
+.mrz-bal-set { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 9px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 45%, transparent); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.mrz-bal-form { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.mrz-interval { width: 58px; padding: 4px 6px; text-align: center; font-variant-numeric: tabular-nums; }
+.mrz-btn-line { border-color: var(--dsw-alias-border-l1); }
 .mrz-sub { padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); display: grid; gap: 9px; }
 .mrz-bar { height: 6px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-secondary) 20%, transparent); }
 .mrz-bar > i { display: block; height: 100%; border-radius: 999px; transition: width .35s ease; }
@@ -318,8 +338,48 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M8 4.4V8l2.5 1.5' }));
     }
 
-    // ---- Subscription balance: a module-level store polled every 2 minutes ----
-    const BALANCE_POLL_MS = 120_000;
+    // ---- Subscription balance: a module-level store refreshed on a configurable cadence ----
+    // The cadence is a user setting, in whole minutes, remembered per browser origin.
+    const BALANCE_INTERVAL_KEY = 'dsh-model-refresh:balance-interval-minutes';
+    const BALANCE_INTERVAL_DEFAULT = 2;
+    const BALANCE_INTERVAL_MIN = 1;
+    const BALANCE_INTERVAL_MAX = 24 * 60;
+    /** A typed or stored value -> whole minutes inside the allowed range, otherwise null. */
+    const parseIntervalMinutes = (value) => {
+      if (typeof value === 'string' && value.trim() === '') return null;
+      const minutes = typeof value === 'number' ? value : (typeof value === 'string' ? Number(value.trim()) : NaN);
+      if (!Number.isInteger(minutes) || minutes < BALANCE_INTERVAL_MIN || minutes > BALANCE_INTERVAL_MAX) return null;
+      return minutes;
+    };
+    const intervalMsFor = (minutes) => minutes * 60_000;
+    /** Never throws: without usable browser storage the default cadence applies. */
+    const readStoredIntervalMinutes = () => {
+      try {
+        return parseIntervalMinutes(localStorage.getItem(BALANCE_INTERVAL_KEY)) ?? BALANCE_INTERVAL_DEFAULT;
+      } catch (error) {
+        return BALANCE_INTERVAL_DEFAULT;
+      }
+    };
+    const balanceInterval = { minutes: readStoredIntervalMinutes() };
+    const balanceIntervalListeners = new Set();
+    const notifyBalanceInterval = () => balanceIntervalListeners.forEach((listener) => listener());
+    /** Store the new interval, then wake the poller and every settings control. False if storage refused. */
+    const setBalanceIntervalMinutes = (minutes) => {
+      let stored = true;
+      try { localStorage.setItem(BALANCE_INTERVAL_KEY, String(minutes)); } catch (error) { stored = false; }
+      balanceInterval.minutes = minutes;
+      notifyBalanceInterval();
+      return stored;
+    };
+    const useBalanceInterval = () => {
+      const [, bump] = useState(0);
+      useEffect(() => {
+        const notify = () => bump((value) => value + 1);
+        balanceIntervalListeners.add(notify);
+        return () => { balanceIntervalListeners.delete(notify); };
+      }, []);
+      return balanceInterval.minutes;
+    };
     const balanceState = { available: false, low: false, balances: [], updatedAt: 0, error: '' };
     const balanceListeners = new Set();
     const notifyBalance = () => balanceListeners.forEach((listener) => listener());
@@ -713,6 +773,49 @@ window.__ModuleLoader__.load({
         entry.kind !== 'ok' ? null : null);
     }
 
+    /** Inline setting under the balance card title: how often the card refreshes by itself. */
+    function BalanceIntervalSetting({ t }) {
+      const minutes = useBalanceInterval();
+      const [draft, setDraft] = useState(() => String(minutes));
+      const [notice, setNotice] = useState(null);
+      // Follow changes made elsewhere (another window, or a reset to the default).
+      useEffect(() => { setDraft(String(minutes)); }, [minutes]);
+      const parsed = parseIntervalMinutes(draft);
+      const save = () => {
+        if (parsed === null) {
+          setNotice({ kind: 'warn', text: t.balanceRefreshInvalid });
+          return;
+        }
+        if (parsed === minutes) return;
+        const stored = setBalanceIntervalMinutes(parsed);
+        setNotice({ kind: stored ? 'ok' : 'warn', text: stored ? t.balanceRefreshSaved : t.balanceRefreshUnsaved });
+      };
+      return h('div', { className: 'mrz-bal-set' },
+        h('label', { htmlFor: 'mrz-bal-interval', style: { fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, t.balanceAutoRefresh),
+        h('form', { className: 'mrz-bal-form', onSubmit: (event) => { event.preventDefault(); save(); } },
+          h('span', null, t.balanceRefreshEvery),
+          h('input', {
+            id: 'mrz-bal-interval',
+            className: 'mrz-input mrz-interval',
+            type: 'number',
+            min: BALANCE_INTERVAL_MIN,
+            max: BALANCE_INTERVAL_MAX,
+            step: 1,
+            inputMode: 'numeric',
+            value: draft,
+            title: t.balanceRefreshRange,
+            'aria-label': `${t.balanceAutoRefresh} (${t.balanceRefreshRange})`,
+            onChange: (event) => { setDraft(event.target.value); setNotice(null); },
+          }),
+          h('span', null, t.balanceRefreshMinutes),
+          // Enabled whenever the value is not the one in force, so an invalid draft can
+          // be submitted and receive the explicit range message instead of a dead button.
+          h('button', { type: 'submit', className: 'mrz-btn mrz-btn-line', disabled: parsed === minutes }, t.balanceRefreshSave)),
+        notice === null
+          ? null
+          : h('span', { role: 'status', style: { fontSize: '11.5px', color: notice.kind === 'ok' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' } }, notice.text));
+    }
+
     /** A card summarising every subscription plan's balance, with a manual refresh. */
     function BalancePanel({ t }) {
       const balance = useBalance();
@@ -725,6 +828,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
             h('span', { style: { ...secondaryStyle, opacity: 0.75 } }, t.updated(fmtAgo(balance.updatedAt, t))),
             h('button', { type: 'button', className: 'mrz-btn', onClick: () => { void pollBalance(true); } }, t.balanceRefresh))),
+        h(BalanceIntervalSetting, { t }),
         h('div', { className: 'mrz-card-bd' },
           entries.map((entry) => h(BalanceRow, { key: entry.provider, entry, t }))),
         balance.low ? h('div', { className: 'mrz-card-bd', style: { ...warnStyle, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, t.lowHint) : null);
@@ -923,15 +1027,58 @@ window.__ModuleLoader__.load({
         { name: 'main', key: PANEL_ID },
         ModelRefreshPage,
       ));
-      // Poll subscription balance every 2 minutes for as long as the plugin is loaded,
-      // independent of whether the page is open, so the sidebar marker stays current.
+      // Refresh subscription balance for as long as the plugin is loaded, independent of
+      // whether the page is open, so the sidebar marker stays current. Each round reads
+      // the cadence from the user setting; saving a new one restarts the wait from now.
+      // The manual "Refresh" button keeps polling immediately without touching this timer.
       ctx.effect(() => {
+        let timer = null;
+        let disposed = false;
+        let generation = 0;
+        const schedule = (delayMs) => {
+          const mine = ++generation;
+          timer = setTimeout(() => {
+            if (disposed || mine !== generation) return;
+            void pollBalance(false);
+            schedule(intervalMsFor(balanceInterval.minutes));
+          }, delayMs);
+        };
+        const reschedule = () => {
+          if (disposed) return;
+          clearTimeout(timer);
+          schedule(intervalMsFor(balanceInterval.minutes));
+        };
+        balanceIntervalListeners.add(reschedule);
         void pollBalance(false);
-        const timer = setInterval(() => { void pollBalance(false); }, BALANCE_POLL_MS);
-        return () => clearInterval(timer);
+        schedule(intervalMsFor(balanceInterval.minutes));
+        return () => {
+          disposed = true;
+          generation += 1;
+          clearTimeout(timer);
+          balanceIntervalListeners.delete(reschedule);
+        };
       }, 'model-refresh: balance poller');
+      // Another window on the same origin changed the setting: follow it without a reload.
+      ctx.effect(() => {
+        const onStorage = (event) => {
+          if (event.key !== BALANCE_INTERVAL_KEY) return;
+          const minutes = parseIntervalMinutes(event.newValue) ?? BALANCE_INTERVAL_DEFAULT;
+          if (minutes === balanceInterval.minutes) return;
+          balanceInterval.minutes = minutes;
+          notifyBalanceInterval();
+        };
+        window.addEventListener('storage', onStorage);
+        return () => window.removeEventListener('storage', onStorage);
+      }, 'model-refresh: balance interval sync');
     }
 
-    return { inject, apply, __test: { resetText, fmtStamp, TEXT } };
+    return {
+      inject, apply,
+      __test: {
+        resetText, fmtStamp, TEXT,
+        parseIntervalMinutes, intervalMsFor, readStoredIntervalMinutes, setBalanceIntervalMinutes, balanceInterval,
+        BALANCE_INTERVAL_KEY, BALANCE_INTERVAL_DEFAULT, BALANCE_INTERVAL_MIN, BALANCE_INTERVAL_MAX,
+      },
+    };
   },
 });

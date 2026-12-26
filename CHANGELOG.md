@@ -3,6 +3,21 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.4.0
+
+### 余额自动刷新间隔可设置 / Configurable balance refresh interval
+
+- 订阅余额卡片标题下方新增「自动刷新间隔」设置：填 1–1440 的整数分钟（默认 2 分钟），
+  点「保存」或按回车后，轮询计时器从此刻起按新间隔重新计时，之后每一轮自动刷新都沿用该值
+  （保存本身不额外发一次请求）。
+- 原有的「刷新」按钮保留：点击立即强制刷新一次，不改变自动刷新的计时；
+  窗口到达刷新时间点时的那次自动重读也不受影响。
+- 设置保存在浏览器 `localStorage`（键 `dsh-model-refresh:balance-interval-minutes`），
+  刷新页面后、在同一个 DSH 页面地址下仍然有效；同一地址的其他窗口通过 `storage` 事件
+  即时跟随新间隔。浏览器存储不可用时退回默认 2 分钟，保存仅在本次运行内生效并给出提示。
+- 仅改动浏览器端 `client.js`，未改 Host 逻辑与 `/api/model-refresh/*` 契约，
+  `HOST_VERSION` 仍为 6（升级此版无需重启 DSH，刷新页面即可）。
+
 ## 1.3.0
 
 ### 额度刷新倒计时 / Quota reset countdown
