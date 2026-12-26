@@ -19,9 +19,10 @@ DeepSeek Harness（DSH）插件：在左侧边栏加一个「更新模型」入�
   再通过 DSH 的配置编辑器一次性写入所选供应商，配置热更新后立即生效。
   接口探测失败的供应商不会被改动。
 - **订阅余额**：页面按供应商显示各订阅计划的剩余量（MiniMax Token Plan、火山方舟 Ark
-  Coding Plan、百炼 Token Plan），带剩余进度条，可手动刷新（结果缓存约 5 分钟）；余额偏低时
-  侧栏面板图标出现红色角标。火山 AK/SK 保存到 DSH 凭据存储，百炼登录走 `bl` CLI 的控制台
-  OAuth，均不写入系统环境变量。
+  Coding Plan、百炼 Token Plan），带剩余进度条，可手动刷新（结果缓存约 5 分钟）；每个窗口
+  还显示距离下次刷新的倒计时（如「4 小时后刷新」，悬停看确切时间，到点自动重新读取）；
+  余额偏低时侧栏面板图标出现红色角标。火山 AK/SK 保存到 DSH 凭据存储，百炼登录走 `bl` CLI
+  的控制台 OAuth，均不写入系统环境变量。
 - **界面**（v1.2.0 起重设计）：页头 / 订阅余额 / 订阅连接 / 模型供应商 / 更新结果各自成卡；
   供应商行显示密钥状态、接口域名与模型数量，选中态高亮；样式全部取自 DSH 主题 token，
   深浅色模式适配。
@@ -52,12 +53,12 @@ github:fclovemimi/dsh-model-refresh
 **更新已装的 GitHub 安装**：在 DSH 的 **插件** 页对该插件重新执行添加 / 重装，DSH 会重新拉取仓库；
 完成后刷新页面。若提示页面与 Host 版本不一致（见「兼容性」），重启 DSH 即可。
 
-**固定到某个 Release（例如 `v1.2.0`）**——适合想要可复现版本的场景：
+**固定到某个 Release（例如 `v1.3.0`）**——适合想要可复现版本的场景：
 
 ```bash
 git clone https://github.com/fclovemimi/dsh-model-refresh.git
 cd dsh-model-refresh
-git checkout v1.2.0
+git checkout v1.3.0
 ```
 
 然后在「添加插件」里填这个目录的绝对路径。这是链接式安装：目录之后不要移动或删除；
@@ -113,7 +114,9 @@ file is backed up before every write; a provider whose probe fails is left untou
 
 The page also reports subscription-plan balance per provider (MiniMax Token Plan,
 Volcengine Ark Coding Plan, Bailian Token Plan) with remaining-quota bars and a manual
-refresh (~5-minute cache); a low balance raises a red corner marker on the sidebar icon.
+refresh (~5-minute cache). Each window also shows a countdown to its next reset (e.g.
+"resets in 4h 12m", with the exact local time on hover); the balance is re-read once the
+reset moment passes. A low balance raises a red corner marker on the sidebar icon.
 Ark AK/SK are stored in the DSH credential store and Bailian signs in through the `bl`
 CLI's console OAuth — neither touches environment variables. As of v1.2.0 the layout is a
 set of cards (header / balance / subscriptions & login / providers / results) styled
@@ -131,7 +134,7 @@ Every version ships as a GitHub Release with a tarball asset of the same bundle
 content. To track the latest, add the plugin with `github:fclovemimi/dsh-model-refresh`
 and re-add it later to pull the newest commit; refresh the page (restart DSH if the
 panel reports a host/client version mismatch). To pin a release, clone the repo,
-`git checkout v1.2.0`, and add that directory by absolute path — a link install, so
+`git checkout v1.3.0`, and add that directory by absolute path — a link install, so
 keep the directory in place; switch versions by checking out another tag and
 refreshing. Extracting the release tarball and adding its inner `package/` directory
 is equivalent to checking out the tag.

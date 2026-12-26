@@ -389,6 +389,13 @@ const numberOf = (value) => {
   return undefined;
 };
 
+/** Provider reset stamps arrive as epoch seconds or milliseconds; normalize to milliseconds. */
+export const epochMs = (value) => {
+  const n = numberOf(value);
+  if (n === undefined || n <= 0) return undefined;
+  return n < 1e12 ? n * 1000 : n;
+};
+
 /** Parse a percentage that may arrive as a number or a string like "3%". */
 const percent = (value) => {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -431,7 +438,7 @@ export function parseMiniMaxRemains(body) {
         usedPercent: used,
         remainingPercent: used === undefined ? undefined : Math.max(0, 100 - used),
         status,
-        resetAt: numberOf(row[resetKey]),
+        resetAt: epochMs(row[resetKey]),
       });
     }
   }
@@ -454,7 +461,7 @@ export function parseArkQuota(result) {
       usedPercent: used,
       remainingPercent: used === undefined ? undefined : Math.max(0, 100 - used),
       status: used === undefined ? 1 : (used >= 100 ? 2 : 1),
-      resetAt: reset !== undefined && reset > 0 ? reset * (reset < 1e12 ? 1000 : 1) : undefined,
+      resetAt: epochMs(reset),
     });
   }
   return windows;
@@ -604,7 +611,7 @@ export function parseTokenPlanUsage(stdout) {
     usedPercent,
     remainingPercent: Math.max(0, 100 - usedPercent),
     hasQuota: has ? has[1] === 'true' : true,
-    resetAt: reset ? Number(reset[1]) : undefined,
+    resetAt: epochMs(reset?.[1]),
   };
 }
 

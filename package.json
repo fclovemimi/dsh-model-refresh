@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-refresh",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Refresh the model list of API-bound providers from each provider's own /models endpoint.",
   "type": "module",
   "license": "MIT",

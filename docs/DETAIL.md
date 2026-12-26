@@ -17,7 +17,8 @@
 页面拆成几张独立的卡片，样式全部取自 DSH 主题 token，深浅色模式自适应：
 
 1. **页头**：标题、说明，以及供应商总数 / 密钥可用数统计。
-2. **订阅余额**：每个订阅计划一行，带剩余量进度条（按余量绿 / 黄 / 红着色）；可手动刷新。
+2. **订阅余额**：每个订阅计划一行，带剩余量进度条（按余量绿 / 黄 / 红着色）和刷新倒计时
+   （如「4 小时后刷新」，悬停看确切的本地时间）；可手动刷新。
 3. **订阅连接 / 登录**：火山 Ark 的 AK/SK 录入与百炼 OAuth 登录，仅在需要时出现。
 4. **模型供应商**：列表行含复选框、首字母徽标、名称、id、密钥状态、接口域名、模型数量，
    选中态高亮；底部为「以接口为准」开关、已选计数与「更新」按钮。
@@ -46,6 +47,10 @@
   页面会显示「登录百炼」按钮（走 `bl auth login --oauth`），登录后通过 `bl usage token-plan` 读取
   本月额度剩余。未装 `bl` 或未登录时给出提示，不影响其余供应商。
 
+v1.3.0 起，每个窗口在进度条下方显示距下次刷新的倒计时（每 30 秒更新一次；剩余不足一分钟
+显示「即将刷新」），悬停可看本地时间的刷新时刻；到达刷新时刻后自动重新读取一次余额。
+三家接口返回的刷新时间统一归一化为毫秒时间戳（`resetAt`），倒计时据此计算。
+
 ## What it does
 
 The "Update models" panel in the sidebar lists the pi-ai providers bound to an API
@@ -63,6 +68,11 @@ The balance card reports each provider's subscription plan quota (MiniMax Token 
 Volcengine Ark Coding Plan, Bailian Token Plan). Bailian usage is read through the
 `bl` CLI's console OAuth login, not the API key, so the card offers a "Log in to
 Bailian" action and a monthly-remaining figure once `bl usage token-plan` returns data.
+
+Since v1.3.0 each window shows a countdown to its next reset under the bar (refreshed every
+30 seconds; "resetting soon" in the final minute), with the exact local reset time on
+hover, and the balance is re-read once the reset moment passes. Reset timestamps from all
+three providers are normalized to epoch milliseconds (`resetAt`).
 
 As of v1.2.0 the page is a set of cards — header, balance, subscriptions & login, providers,
 and results — styled entirely from DSH theme tokens so it adapts to light and dark mode.

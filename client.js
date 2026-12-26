@@ -59,6 +59,9 @@ window.__ModuleLoader__.load({
         scopeQuota: 'quota',
         scopeMonthly: 'monthly',
         remaining: (percent) => `${percent}% left`,
+        resetIn: (d, h, m) => (d > 0 ? (h > 0 ? `resets in ${d}d ${h}h` : `resets in ${d}d`) : h > 0 ? (m > 0 ? `resets in ${h}h ${m}m` : `resets in ${h}h`) : `resets in ${m} min`),
+        resetSoon: 'resetting soon',
+        resetAt: (time) => `Resets at ${time}`,
         planToken: 'Token Plan',
         planCoding: 'Coding Plan',
         balanceUnavailable: 'Balance unavailable',
@@ -140,6 +143,9 @@ window.__ModuleLoader__.load({
         scopeQuota: '配额',
         scopeMonthly: '每月',
         remaining: (percent) => `剩余 ${percent}%`,
+        resetIn: (d, h, m) => (d > 0 ? (h > 0 ? `${d} 天 ${h} 小时后刷新` : `${d} 天后刷新`) : h > 0 ? (m > 0 ? `${h} 小时 ${m} 分钟后刷新` : `${h} 小时后刷新`) : `${m} 分钟后刷新`),
+        resetSoon: '即将刷新',
+        resetAt: (time) => `刷新时间：${time}`,
         planToken: 'Token Plan',
         planCoding: 'Coding Plan',
         balanceUnavailable: '余额暂不可用',
@@ -305,6 +311,13 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M3.8 14.1v-2.6h2.6' }));
     }
 
+    /** A small clock glyph beside the "resets in ..." countdown. */
+    function clockGlyph(size) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', style: { flex: 'none' }, 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 6 }),
+        h('path', { d: 'M8 4.4V8l2.5 1.5' }));
+    }
+
     // ---- Subscription balance: a module-level store polled every 2 minutes ----
     const BALANCE_POLL_MS = 120_000;
     const balanceState = { available: false, low: false, balances: [], updatedAt: 0, error: '' };
@@ -338,16 +351,47 @@ window.__ModuleLoader__.load({
     const balanceByProvider = (id) => balanceState.balances.find((balance) => balance.provider === id);
     const scopeLabel = (scope, t) => (scope === 'weekly' ? t.scopeWeekly : scope === 'monthly' ? t.scopeMonthly : scope === 'quota' ? t.scopeQuota : t.scopeInterval);
     const liveWindows = (balance) => (balance.windows ?? []).filter((window) => window.status !== 3 && typeof window.remainingPercent === 'number');
-    const balanceSummary = (balance, t) => {
+    const pad2 = (value) => String(value).padStart(2, '0');
+    /** Local wall-clock stamp for the tooltip: YYYY-MM-DD HH:mm. */
+    const fmtStamp = (ts) => {
+      const d = new Date(ts);
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    };
+    /** How long until a window resets: days+hours, hours+minutes, or minutes. Empty when unknown. */
+    const resetText = (resetAt, t, now) => {
+      if (typeof resetAt !== 'number' || !Number.isFinite(resetAt) || resetAt <= 0) return '';
+      const left = resetAt - now;
+      if (left < 60_000) return t.resetSoon;
+      const totalMins = Math.floor(left / 60_000);
+      if (totalMins < 60) return t.resetIn(0, 0, totalMins);
+      const totalHours = Math.floor(totalMins / 60);
+      if (totalHours < 24) return t.resetIn(0, totalHours, totalMins % 60);
+      return t.resetIn(Math.floor(totalHours / 24), totalHours % 24, 0);
+    };
+    /** Re-render on a fixed cadence so countdowns and tooltips stay honest. */
+    const useNow = (intervalMs) => {
+      const [now, setNow] = useState(() => Date.now());
+      useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), intervalMs);
+        return () => clearInterval(timer);
+      }, [intervalMs]);
+      return now;
+    };
+    // Reset boundaries that were already followed by one forced poll (per provider@boundary).
+    const resetKicks = new Set();
+    const balanceSummary = (balance, t, now = Date.now()) => {
       if (balance.kind !== 'ok') return balance.message || t.balanceUnavailable;
       const live = liveWindows(balance);
       if (live.length === 0) return balance.message || t.balanceUnavailable;
-      return live.map((window) => `${scopeLabel(window.scope, t)} ${t.remaining(Math.round(window.remainingPercent))}`).join(' · ');
+      return live.map((window) => {
+        const reset = resetText(window.resetAt, t, now);
+        return `${scopeLabel(window.scope, t)} ${t.remaining(Math.round(window.remainingPercent))}${reset === '' ? '' : ` · ${reset}`}`;
+      }).join(' · ');
     };
     const lowBalances = () => balanceState.balances.filter((balance) => balance.low === true);
-    const lowTooltip = (t) => {
+    const lowTooltip = (t, now = Date.now()) => {
       const lows = lowBalances();
-      return lows.length === 0 ? '' : t.lowTooltip(lows.map((balance) => `${balance.name}：${balanceSummary(balance, t)}`));
+      return lows.length === 0 ? '' : t.lowTooltip(lows.map((balance) => `${balance.name}：${balanceSummary(balance, t, now)}`));
     };
     const fmtAgo = (ts, t) => {
       if (!ts) return t.justNow;
@@ -364,6 +408,7 @@ window.__ModuleLoader__.load({
     /** The sidebar row glyph; the shell owns the button, label, tooltip and active state. */
     function PanelIcon(props) {
       const balance = useBalance();
+      const now = useNow(60_000);
       const size = props?.size;
       const edge = Number.isFinite(size) && size > 0 ? size : 16;
       const glyph = h('span', { style: { display: 'inline-flex', color: 'currentColor' } }, refreshGlyph(edge));
@@ -373,7 +418,7 @@ window.__ModuleLoader__.load({
       return h('span', { style: { position: 'relative', display: 'inline-flex' } },
         glyph,
         h('span', {
-          title: lowTooltip(dict()),
+          title: lowTooltip(dict(), now),
           style: {
             position: 'absolute',
             top: '-2px',
@@ -391,9 +436,10 @@ window.__ModuleLoader__.load({
     function PanelTrailing(props) {
       const balance = useBalance();
       const t = useText();
+      const now = useNow(60_000);
       if (!balance.low || !props?.wide) return null;
       return h('span', {
-        title: lowTooltip(t),
+        title: lowTooltip(t, now),
         style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px', fontWeight: 600, whiteSpace: 'nowrap' },
       }, t.lowBadge);
     }
@@ -620,6 +666,19 @@ window.__ModuleLoader__.load({
     function BalanceRow({ entry, t }) {
       const planLabel = entry.plan === 'coding' ? t.planCoding : t.planToken;
       const live = liveWindows(entry);
+      const now = useNow(30_000);
+      const resetSignature = live.map((window) => window.resetAt ?? '').join(',');
+      // When a window reports it is due for a reset, re-read the balance once so
+      // the percentages do not keep showing yesterday's exhausted value.
+      useEffect(() => {
+        const due = live.filter((window) => typeof window.resetAt === 'number' && window.resetAt > 0 && window.resetAt <= now);
+        if (due.length === 0) return;
+        const boundary = Math.max(...due.map((window) => window.resetAt));
+        const key = `${entry.provider}@${boundary}`;
+        if (resetKicks.has(key)) return;
+        resetKicks.add(key);
+        void pollBalance(true);
+      }, [now, entry.provider, resetSignature]);
       return h('div', { key: entry.provider, className: 'mrz-brow' },
         h('div', { style: { display: 'grid', gap: '7px', minWidth: 0 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
@@ -631,10 +690,24 @@ window.__ModuleLoader__.load({
             ? h('div', { style: { display: 'grid', gap: '5px' } },
               live.map((window) => {
                 const pct = Math.round(window.remainingPercent);
-                return h('div', { key: window.scope, style: { display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr) 74px', alignItems: 'center', gap: '10px' } },
-                  h('span', { style: secondaryStyle }, scopeLabel(window.scope, t)),
-                  h('div', { className: 'mrz-bar' }, h('i', { style: { width: `${Math.max(2, Math.min(100, pct))}%`, background: pctColor(pct, entry.low) } })),
-                  h('span', { style: { ...secondaryStyle, textAlign: 'right', color: pctColor(pct, entry.low), fontVariantNumeric: 'tabular-nums' } }, t.remaining(pct)));
+                const countdown = resetText(window.resetAt, t, now);
+                const cells = [
+                  h('span', { key: 'label', style: secondaryStyle }, scopeLabel(window.scope, t)),
+                  h('div', { key: 'bar', className: 'mrz-bar' }, h('i', { style: { width: `${Math.max(2, Math.min(100, pct))}%`, background: pctColor(pct, entry.low) } })),
+                  h('span', { key: 'pct', style: { ...secondaryStyle, textAlign: 'right', color: pctColor(pct, entry.low), fontVariantNumeric: 'tabular-nums' } }, t.remaining(pct)),
+                ];
+                if (countdown !== '') {
+                  // Second line, aligned under the progress bar (column 2 of the grid).
+                  cells.push(
+                    h('span', { key: 'reset-gap' }),
+                    h('span', {
+                      key: 'reset',
+                      title: t.resetAt(fmtStamp(window.resetAt)),
+                      style: { ...secondaryStyle, fontSize: '11px', opacity: 0.8, display: 'inline-flex', alignItems: 'center', gap: '4px', fontVariantNumeric: 'tabular-nums' },
+                    }, clockGlyph(10), countdown),
+                    h('span', { key: 'reset-tail' }));
+                }
+                return h('div', { key: window.scope, style: { display: 'grid', gridTemplateColumns: '52px minmax(0, 1fr) 74px', alignItems: 'center', columnGap: '10px', rowGap: '2px' } }, cells);
               }))
             : h('div', { style: secondaryStyle }, entry.message || t.balanceUnavailable)),
         entry.kind !== 'ok' ? null : null);
@@ -859,6 +932,6 @@ window.__ModuleLoader__.load({
       }, 'model-refresh: balance poller');
     }
 
-    return { inject, apply };
+    return { inject, apply, __test: { resetText, fmtStamp, TEXT } };
   },
 });

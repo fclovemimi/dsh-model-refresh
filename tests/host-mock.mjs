@@ -210,6 +210,9 @@ assert.equal(mmBalance.kind, 'ok');
 assert.equal(mmBalance.plan, 'token');
 assert.equal(mmBalance.windows.length, 2);
 assert.equal(mmBalance.windows[0].remainingPercent, 100);
+// Reset stamps come back as epoch milliseconds even when the provider sends seconds.
+assert.equal(mmBalance.windows[0].resetAt, 1787554800000);
+assert.equal(mmBalance.windows[1].resetAt, 1788105600000);
 assert.equal(healthy.balances.find((balance) => balance.provider === 'local').kind, 'none');
 
 balanceFixture = {

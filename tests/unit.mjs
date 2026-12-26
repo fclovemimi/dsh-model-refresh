@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { buildModel, isLikelyChatModel, parseListing, probeModels, balanceKind, parseMiniMaxRemains, parseArkQuota, balanceLow, signVolcano, parseTokenPlanUsage } from '../index.js';
+import { buildModel, isLikelyChatModel, parseListing, probeModels, balanceKind, parseMiniMaxRemains, parseArkQuota, balanceLow, signVolcano, parseTokenPlanUsage, epochMs } from '../index.js';
 
 // --- pure helpers -----------------------------------------------------------
 
@@ -91,6 +92,15 @@ assert.equal(mmWindows[0].usedPercent, 0);
 assert.equal(mmWindows[0].remainingPercent, 100);
 assert.equal(mmWindows[1].scope, 'weekly');
 assert.equal(mmWindows[1].remainingPercent, 97);
+// Reset stamps are normalized to epoch milliseconds: seconds get multiplied, ms pass through.
+assert.equal(mmWindows[0].resetAt, 1787554800000);
+assert.equal(mmWindows[1].resetAt, 1788105600000);
+const mmMs = parseMiniMaxRemains({
+  model_remains: [{ model_name: 'general', current_interval_status: 1, current_interval_used_percent: '12%', end_time: 1798273068036, current_weekly_status: 1, current_weekly_used_percent: '53%', weekly_end_time: 1798819758072 }],
+});
+assert.equal(mmMs[0].resetAt, 1798273068036);
+assert.equal(mmMs[1].resetAt, 1798819758072);
+assert.equal(mmMs[0].remainingPercent, 88);
 assert.equal(balanceLow(mmWindows), false);
 // A nearly-exhausted live window trips the low flag; an inactive one never does.
 assert.equal(balanceLow([{ scope: 'interval', status: 1, remainingPercent: 9 }]), true);
@@ -104,6 +114,10 @@ assert.equal(arkWindows.length, 1);
 assert.equal(arkWindows[0].scope, 'quota');
 assert.equal(arkWindows[0].usedPercent, 12);
 assert.equal(arkWindows[0].remainingPercent, 88);
+assert.equal(arkWindows[0].resetAt, 1788249600000);
+assert.equal(epochMs(undefined), undefined);
+assert.equal(epochMs(0), undefined);
+assert.equal(epochMs('not-a-number'), undefined);
 assert.equal(balanceLow(arkWindows), false);
 assert.equal(parseArkQuota({ QuotaUsage: [{ Level: 'x', Percent: 95 }] })[0].remainingPercent, 5);
 assert.equal(parseArkQuota({ QuotaUsage: [{ Level: 'x', Percent: 100 }] })[0].status, 2);
@@ -134,6 +148,34 @@ assert.ok(/Signature=[0-9a-f]{64}$/.test(signed.authorization));
 assert.notEqual(signVolcano({ ...signInput, secretKey: 'OTHER' }).authorization, signed.authorization);
 
 // --- probe against mock endpoints -------------------------------------------
+
+// --- browser helpers: reset countdown ----------------------------------------
+
+const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+let clientEntry;
+new Function('window', clientSource)({ __ModuleLoader__: { load(entry) { clientEntry = entry; } } });
+const reactStub = {
+  createElement: () => null,
+  useCallback: (fn) => fn,
+  useEffect: () => {},
+  useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+};
+const clientHelpers = clientEntry.factory(() => reactStub).__test;
+const fixedNow = 1_800_000_000_000;
+const zh = clientHelpers.TEXT.zh;
+const en = clientHelpers.TEXT.en;
+assert.equal(clientHelpers.resetText(fixedNow + 5 * 3_600_000 + 12 * 60_000, zh, fixedNow), '5 小时 12 分钟后刷新');
+assert.equal(clientHelpers.resetText(fixedNow + 5 * 3_600_000 + 12 * 60_000, en, fixedNow), 'resets in 5h 12m');
+assert.equal(clientHelpers.resetText(fixedNow + 2 * 86_400_000 + 3 * 3_600_000, zh, fixedNow), '2 天 3 小时后刷新');
+assert.equal(clientHelpers.resetText(fixedNow + 2 * 86_400_000 + 3 * 3_600_000, en, fixedNow), 'resets in 2d 3h');
+assert.equal(clientHelpers.resetText(fixedNow + 45 * 60_000 + 20_000, zh, fixedNow), '45 分钟后刷新');
+assert.equal(clientHelpers.resetText(fixedNow + 45 * 60_000 + 20_000, en, fixedNow), 'resets in 45 min');
+assert.equal(clientHelpers.resetText(fixedNow + 59_000, zh, fixedNow), '即将刷新');
+assert.equal(clientHelpers.resetText(fixedNow - 1, en, fixedNow), 'resetting soon');
+assert.equal(clientHelpers.resetText(undefined, zh, fixedNow), '');
+assert.equal(clientHelpers.resetText(0, en, fixedNow), '');
+assert.equal(clientHelpers.resetText(fixedNow + 86_400_000, zh, fixedNow), '1 天后刷新');
+assert.equal(clientHelpers.fmtStamp(new Date(2026, 11, 27, 8, 5, 59).getTime()), '2026-12-27 08:05');
 
 const listen = (handler) => new Promise((resolve) => {
   const server = http.createServer(handler);
